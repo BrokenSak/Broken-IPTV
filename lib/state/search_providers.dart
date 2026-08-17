@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/no_retry.dart';
 import '../data/models/channel.dart';
 import '../data/models/series_item.dart';
 import '../data/models/vod_item.dart';
@@ -36,4 +37,4 @@ final searchProvider = FutureProvider.family<SearchResults, String>((ref, query)
     movies: movies.where((m) => m.name.toLowerCase().contains(q)).toList(),
     series: series.where((s) => s.name.toLowerCase().contains(q)).toList(),
   );
-});
+}, retry: mai);

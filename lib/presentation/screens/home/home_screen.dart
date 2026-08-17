@@ -294,19 +294,32 @@ class _RefreshButtonState extends ConsumerState<_RefreshButton> {
     // navigare mentre scaricano i cataloghi fa accodare ogni richiesta e
     // sembra che l'app si sia impuntata (segnalato: "mi lagga"). Meglio
     // fermare tutto e dire perché.
-    unawaited(mostraAggiornamentoInCorso(context));
-    final error = await ref.read(catalogRefreshProvider).refreshNow();
+    // ⚠️ Il riquadro si chiude nel `finally`, MAI su una riga sola in mezzo
+    // (83° giro, segnalato: «rimane bloccata sulla schermata di update»).
+    // Prima la chiusura stava dopo l'await ed era saltata da qualunque strada
+    // diversa da quella buona: un'eccezione uscita da `refreshNow`, o questo
+    // widget smontato nel frattempo. Il riquadro non ha Indietro né pulsanti
+    // finché non scatta la sua uscita: restare aperto vuol dire TV inservibile.
+    final chiusura = RefreshBlocker();
+    unawaited(mostraAggiornamentoInCorso(context, chiusura));
+    String? error;
+    try {
+      error = await ref.read(catalogRefreshProvider).refreshNow();
+    } catch (_) {
+      error = 'Aggiornamento non riuscito.';
+    } finally {
+      chiusura.chiudi();
+    }
     if (!mounted) return;
-    // Il riquadro non ha vie d'uscita: lo chiude solo questa riga, quando
-    // l'aggiornamento è finito (bene o male).
-    Navigator.of(context, rootNavigator: true).pop();
-    if (!mounted) return;
+    // Se è stata lei a dire basta, non le si dice "non riuscito": non è
+    // fallito niente, ha solo smesso di aspettare.
+    if (ref.read(catalogRefreshProvider).interrotto) return;
     setState(() {
       _ok = error == null;
-      _result = error == null ? 'Lista aggiornata' : 'Aggiornamento non riuscito';
+      _result = error == null ? 'Lista aggiornata' : 'Non riuscito, riprova';
     });
     _resetTimer?.cancel();
-    _resetTimer = Timer(const Duration(seconds: 3), () {
+    _resetTimer = Timer(const Duration(seconds: 5), () {
       if (mounted) setState(() => _result = null);
     });
   }

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/no_retry.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/adult_filter.dart';
@@ -89,7 +91,7 @@ final xtreamSessionProvider = FutureProvider<ContentSource?>((ref) async {
     cache: CatalogCache(StorageService.catalogCacheBox),
     epgStore: epgStore,
   );
-});
+}, retry: mai);
 
 /// Full account/subscription info for the Account panel (null if unavailable).
 final accountInfoProvider = FutureProvider<AccountInfo?>((ref) async {
@@ -100,32 +102,32 @@ final accountInfoProvider = FutureProvider<AccountInfo?>((ref) async {
   } catch (_) {
     return null;
   }
-});
+}, retry: mai);
 
 final liveRepositoryProvider = FutureProvider<LiveRepository?>((ref) async {
   final session = await ref.watch(xtreamSessionProvider.future);
   if (session == null) return null;
   return LiveRepository(session);
-});
+}, retry: mai);
 
 final liveCategoriesProvider = FutureProvider<List<XtreamCategory>>((ref) async {
   final repo = await ref.watch(liveRepositoryProvider.future);
   if (repo == null) throw const NoActivePlaylistException();
   return repo.getCategories();
-});
+}, retry: mai);
 
 final shortEpgProvider = FutureProvider.family<List<EpgProgram>, String>((ref, streamId) async {
   final repo = await ref.watch(liveRepositoryProvider.future);
   if (repo == null) return const [];
   return repo.getShortEpg(streamId);
-});
+}, retry: mai);
 
 /// All live channels across categories, for in-catalog search.
 final allChannelsProvider = FutureProvider<List<Channel>>((ref) async {
   final repo = await ref.watch(liveRepositoryProvider.future);
   if (repo == null) throw const NoActivePlaylistException();
   return repo.getAllChannels();
-});
+}, retry: mai);
 
 /// Subscription expiry date for the active profile (null if unknown/unlimited).
 final expiryDateProvider = FutureProvider<DateTime?>((ref) async {
@@ -136,7 +138,7 @@ final expiryDateProvider = FutureProvider<DateTime?>((ref) async {
   } catch (_) {
     return null;
   }
-});
+}, retry: mai);
 
 /// Set of adult live channel ids, so live Preferiti can drop porn channels.
 final adultLiveIdsProvider = FutureProvider<Set<String>>((ref) async {
@@ -145,7 +147,7 @@ final adultLiveIdsProvider = FutureProvider<Set<String>>((ref) async {
   if (adultCats.isEmpty) return const {};
   final all = await ref.watch(allChannelsProvider.future);
   return {for (final c in all) if (adultCats.contains(c.categoryId)) c.streamId};
-});
+}, retry: mai);
 
 /// Per-category channel counts (categoryId -> count) for the live sidebar.
 /// Derived from [allChannelsProvider] so the full-catalog download happens
@@ -163,4 +165,4 @@ final liveCategoryCountsProvider = FutureProvider<Map<String, int>>((ref) async 
     counts[c.categoryId] = (counts[c.categoryId] ?? 0) + 1;
   }
   return counts;
-});
+}, retry: mai);
