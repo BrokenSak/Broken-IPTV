@@ -120,6 +120,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   bool _controlsVisible = true;
   Timer? _hideTimer;
 
+  /// La freccia del mouse sta ferma da un po' (solo Windows).
+  ///
+  /// Parte da "ferma": se nessuno tocca il mouse non c'è motivo di tenerla a
+  /// video. Vedi [_mouseMosso] e `hidePointerOverVideo`.
+  bool _mouseFermo = true;
+  Timer? _mouseTimer;
+
   bool _playing = false;
   bool _buffering = false;
   Duration _position = Duration.zero;
@@ -555,6 +562,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     });
   }
 
+  /// Il mouse si è mosso: la freccia torna, e riparte il conto per farla
+  /// sparire di nuovo.
+  ///
+  /// ⚠️ Tocca **solo la freccia**. Non chiama `_poke()` e non apre i
+  /// controlli: una `MouseRegion.onHover` che apriva la barra a ogni
+  /// spostamento è il motivo per cui l'hover era stato bandito da questa
+  /// schermata (32° giro), e quel divieto vale ancora per tutto il resto.
+  void _mouseMosso() {
+    _mouseTimer?.cancel();
+    _mouseTimer = Timer(kPointerIdle, () {
+      if (mounted && !_mouseFermo) setState(() => _mouseFermo = true);
+    });
+    // setState solo quando cambia davvero: `onHover` arriva a ogni pixel.
+    if (_mouseFermo) setState(() => _mouseFermo = false);
+  }
+
   @override
   void dispose() {
     PlaybackActivity.active = false;
@@ -589,6 +612,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       unawaited(_sync.syncIfChanged());
     } catch (_) {}
     _hideTimer?.cancel();
+    _mouseTimer?.cancel();
     _retryTimer?.cancel();
     _restartTimer?.cancel();
     _primaryControlNode.dispose();
@@ -917,6 +941,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       isDesktop: Platform.isWindows,
       isFullscreen: ref.watch(fullscreenProvider),
       uiVisible: _controlsVisible || overlayOpen,
+      immobile: _mouseFermo,
     );
 
     // The inline "Prossimo episodio" control lives in the bar as a fallback for
@@ -970,14 +995,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       body: PlayerRootFocus(
         focusNode: _rootNode,
         onKeyEvent: _handleKey,
-        // NB: no MouseRegion onHover. The controls used to pop up on every
-        // mouse move, which made the floating shortcuts pointless. They now
-        // open only on an explicit action — tap, click, or OK (see _handleKey
-        // and the tap catcher) — and close on tap again or after 5s idle.
-        // This MouseRegion only sets the *cursor*, it listens to nothing.
+        // ⚠️ Questa `MouseRegion` ascolta il movimento per una cosa sola: far
+        // ricomparire la **freccia** (richiesta dell'utente: "se la freccia la
+        // muovo devo vederla"). NON apre i controlli — la barra che si apriva
+        // a ogni spostamento è il motivo per cui l'hover era stato bandito
+        // (32° giro), e rendeva inutili i pulsanti flottanti. I controlli si
+        // aprono ancora solo con un'azione esplicita: tocco, clic o OK.
         child: MouseRegion(
           cursor:
               hidePointer ? SystemMouseCursors.none : MouseCursor.defer,
+          onHover: Platform.isWindows ? (_) => _mouseMosso() : null,
           child: Stack(
             children: [
               Positioned.fill(

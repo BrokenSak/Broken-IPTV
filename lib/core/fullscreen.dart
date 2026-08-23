@@ -11,24 +11,40 @@ import 'package:window_manager/window_manager.dart';
 /// window must stay windowed by default.
 bool get fullscreenToggleAvailable => !Platform.isAndroid;
 
+/// Quanto sta ferma la freccia prima di sparire dal video.
+///
+/// Meno dei 5 secondi con cui si nascondono i controlli, così quando i
+/// controlli se ne vanno la freccia è già sparita (o sparisce subito dopo) e
+/// non resta lei sola sopra il film.
+const kPointerIdle = Duration(seconds: 3);
+
 /// Whether the mouse pointer must be hidden over the player's video.
 ///
 /// Windows only — Android has no pointer. Watching **fullscreen** with the
 /// controls down, the arrow just sits on top of the picture (user request: "su
 /// windows a full screen deve sparire la freccia del mouse").
 ///
-/// It comes back as soon as any UI is up ([uiVisible]: the controls bar or a
-/// list overlay), and *anything* brings that up — a click, a key press — so
-/// there is no state where the pointer is both gone and unreachable.
-/// Deliberately NOT driven by mouse movement: the player must not react to
-/// hover at all (a `MouseRegion.onHover` used to pop the controls open on every
-/// twitch of the mouse, which is why it was removed — see player_screen).
+/// Sparisce solo se la freccia sta **ferma** ([immobile]) da [kPointerIdle]:
+/// muoverla la fa tornare subito (richiesta dell'utente: «se la freccia la
+/// muovo devo vederla, sparisce solo se immobile per tot secondi»). Prima
+/// bastava che i controlli fossero chiusi, quindi muovendo il mouse a schermo
+/// intero non si vedeva più dove si stava puntando.
+///
+/// Torna anche appena c'è qualcosa a schermo ([uiVisible]: la barra dei
+/// controlli o un elenco), e *qualunque cosa* la riporta su — un clic, un
+/// tasto — quindi non esiste lo stato "freccia sparita e irraggiungibile".
+///
+/// ⚠️ Il movimento del mouse muove **solo la freccia**, mai i controlli: un
+/// `MouseRegion.onHover` che apriva la barra a ogni spostamento è la ragione
+/// per cui l'hover era stato bandito dal player (32° giro). Quel divieto vale
+/// ancora per tutto il resto.
 bool hidePointerOverVideo({
   required bool isDesktop,
   required bool isFullscreen,
   required bool uiVisible,
+  required bool immobile,
 }) =>
-    isDesktop && isFullscreen && !uiVisible;
+    isDesktop && isFullscreen && !uiVisible && immobile;
 
 /// (Re)applies Android's permanent immersive mode. Called at startup and again
 /// on every resume: the system restores the bars after dialogs, the keyboard
