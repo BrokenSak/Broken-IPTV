@@ -31,27 +31,57 @@ import 'sync_merge.dart';
 /// the database opens nothing, while whoever holds the token opens everything.
 /// That trade is what buys step 2.
 
-/// The device's own code: its identity in the panel, and (when the owner turns
-/// sync on) the sync secret too.
+/// The device's own code: **l'identità di questa installazione** nel pannello.
 ///
-/// One code per installation, not two: a device that already had a sync code
-/// keeps it, otherwise a device that had been syncing for months would suddenly
-/// start showing a different code from the one its data lives under.
+/// Uno per installazione, e diverso da quello di chiunque altro: è l'unica cosa
+/// che il proprietario e la persona al telefono hanno in comune, ed è la chiave
+/// con cui si cifra la casellina di *questo* dispositivo.
+///
+/// ⚠️ Non è (più) il codice di sincronizzazione: quello è dell'utenza e lo
+/// condividono tutti i suoi dispositivi. Vedi [read].
 class DeviceCode {
   static const _key = 'device_code';
-  static const _syncKey = 'sync_code';
 
   /// Reads it, creating it the first time. Safe to call on every build.
+  ///
+  /// ⚠️ **Mai copiato dal codice di sincronizzazione** (84° giro). Fino al 70°
+  /// giro il `sync_code` era di una persona sola e riusarlo aveva senso: un
+  /// dispositivo che sincronizzava da mesi avrebbe altrimenti mostrato un
+  /// codice diverso da quello sotto cui stavano i suoi dati. Dal 70° giro il
+  /// codice di sincronizzazione è quello dell'**utenza**, uguale su tutti i
+  /// suoi dispositivi — quindi copiarlo faceva mostrare **lo stesso codice a
+  /// due dispositivi diversi**, che è come non avere un codice.
+  ///
+  /// Trovato sui dati veri: il PC Windows mostrava `92LQ-8B3J-MC8M`, cioè il
+  /// codice con cui nel pannello era registrato **il telefono** ("Z Fold 7").
+  /// Due dispositivi, una riga sola: impossibile riconoscerli, impossibile
+  /// dargli indirizzi diversi (82° giro), e agganciarne uno riscriveva la
+  /// casellina dell'altro.
+  ///
+  /// Chi il codice ce l'ha già se lo tiene: cambiarlo di nascosto lo
+  /// scollegherebbe dal pannello. Per i due che collidono c'è
+  /// [rigenera], che è una scelta esplicita del proprietario.
   static String read() {
     final prefs = StorageService.prefsBox;
     final existing = (prefs.get(_key) as String?)?.trim();
     if (existing != null && existing.length == kSyncCodeLength) return existing;
 
-    final fromSync = (prefs.get(_syncKey) as String?)?.trim();
-    final code = (fromSync != null && fromSync.length == kSyncCodeLength)
-        ? fromSync
-        : generateSyncCode();
+    final code = generateSyncCode();
     prefs.put(_key, code);
+    return code;
+  }
+
+  /// Dà a questa installazione un'identità nuova, e torna il codice nuovo.
+  ///
+  /// Serve quando due dispositivi mostrano lo stesso codice (vedi [read]): è
+  /// l'unico posto da cui si possa rimediare, perché il codice vive qui.
+  /// ⚠️ Dopo, il dispositivo **non è più quello registrato nel pannello**: la
+  /// playlist che ha già resta, ma le correzioni non gli arrivano più finché
+  /// il proprietario non lo riaggancia col codice nuovo. Chi lo chiama deve
+  /// dirlo prima.
+  static String rigenera() {
+    final code = generateSyncCode();
+    StorageService.prefsBox.put(_key, code);
     return code;
   }
 

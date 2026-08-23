@@ -57,6 +57,14 @@ Future<bool> _apply(Ref ref) async {
 
   final prefs = StorageService.prefsBox;
   final appliedAt = (prefs.get(_appliedAtKey) as num?)?.toInt();
+  // ⚠️ Il codice di sincronizzazione si riallinea a OGNI controllo, anche
+  // quando la playlist non è più recente e non c'è niente da applicare (84°
+  // giro). Prima stava dopo questo `return` — e bastava un rifiuto del server
+  // per lasciare il dispositivo senza sincronizzazione **per sempre**: dall'81°
+  // giro un 403 butta via il codice, e riadottarlo dipendeva da un invio nuovo
+  // che nessuno aveva motivo di fare. Trovato sul PC dell'utente, che risultava
+  // "Non attiva" mentre la sua utenza aveva i preferiti condivisi accesi.
+  _riallineaSync(ref, remote);
   if (!shouldApplyProvisioned(
     remoteUpdatedAt: remote.updatedAt,
     appliedAt: appliedAt,
@@ -83,16 +91,26 @@ Future<bool> _apply(Ref ref) async {
       .upsert(profile, password: remote.password);
   ref.read(selectedProfileIdProvider.notifier).select(profile.id);
 
-  // A shared code means "these devices are the same person's": adopting it is
-  // what makes their favourites line up without anyone typing it twice.
-  //
-  // ⚠️ E l'interruttore dell'utenza decide anche il contrario: se il
-  // proprietario spegne i preferiti condivisi, il dispositivo deve SMETTERE.
-  // Senza questo resterebbe con un codice che il server rifiuta (403
-  // sync_disabled) e mostrerebbe un errore per una cosa che nessuno ha
-  // chiesto — e dal 72° giro nell'app non c'è più modo di togliersi quel
-  // codice a mano. Vale solo per le utenze: in un invio vecchio l'assenza del
-  // codice non vuol dire "spento", vuol dire "non pervenuto".
+  await prefs.put(_appliedAtKey, remote.updatedAt);
+  await prefs.put(_provisionedProfileKey, profile.id);
+  return true;
+}
+
+/// Rimette il codice di sincronizzazione in accordo con quello che dice
+/// l'utenza, a ogni controllo.
+///
+/// Un codice condiviso vuol dire "questi dispositivi sono della stessa
+/// persona": adottarlo è ciò che allinea i loro preferiti senza che nessuno lo
+/// digiti due volte.
+///
+/// ⚠️ E l'interruttore dell'utenza decide anche il contrario: se il
+/// proprietario spegne i preferiti condivisi, il dispositivo deve SMETTERE.
+/// Senza, resterebbe con un codice che il server rifiuta (403 sync_disabled) e
+/// mostrerebbe un errore per una cosa che nessuno ha chiesto — e dal 72° giro
+/// nell'app non c'è più modo di togliersi quel codice a mano. Vale solo per le
+/// utenze: in un invio vecchio l'assenza del codice non vuol dire "spento",
+/// vuol dire "non pervenuto".
+void _riallineaSync(Ref ref, ProvisionedProfile remote) {
   final syncCode = remote.syncCode;
   final sync = ref.read(syncProvider);
   if (syncCode != null && syncCode != sync.code) {
@@ -100,8 +118,4 @@ Future<bool> _apply(Ref ref) async {
   } else if (syncCode == null && remote.fromAccount && sync.code != null) {
     ref.read(syncProvider.notifier).disable();
   }
-
-  await prefs.put(_appliedAtKey, remote.updatedAt);
-  await prefs.put(_provisionedProfileKey, profile.id);
-  return true;
 }

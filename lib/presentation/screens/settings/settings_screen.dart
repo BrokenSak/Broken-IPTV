@@ -105,6 +105,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  /// Dà a questa installazione un codice nuovo.
+  ///
+  /// Due dispositivi con lo stesso codice sono un dispositivo solo per il
+  /// pannello: non si riconoscono, non possono avere indirizzi diversi, e
+  /// agganciarne uno riscrive la casellina dell'altro. Il codice vive qui,
+  /// quindi qui è l'unico posto da cui si possa rimediare.
+  Future<void> _cambiaCodice() async {
+    final ok = await showAppConfirmDialog(
+      context,
+      title: 'Cambiare il codice?',
+      message: "Serve solo se un altro dispositivo mostra il tuo stesso "
+          "codice. Quello che stai guardando adesso non varrà più: chi ti ha "
+          "dato l'applicazione dovrà riagganciarlo col codice nuovo, se no "
+          "non riceve più le correzioni della playlist. La playlist che hai "
+          "adesso resta com'è.",
+      confirmLabel: 'Cambia',
+    );
+    if (!ok) return;
+    DeviceCode.rigenera();
+    ref.invalidate(deviceCodeProvider);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Codice nuovo. Leggilo a chi ti configura l'app."),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -138,6 +167,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _RigaLeggibile(
             autofocus: true,
             child: _CodiceDispositivo(code: ref.watch(deviceCodeProvider)),
+          ),
+          // ⚠️ L'unica cosa configurabile rimasta sul dispositivo, e non è
+          // una configurazione: è **identità**, e il codice vive solo qui
+          // (84° giro). Serve quando due dispositivi mostrano lo stesso
+          // codice — succedeva ai dispositivi vecchi, che se lo copiavano
+          // dal codice di sincronizzazione dell'utenza.
+          TvFocusable(
+            borderRadius: 14,
+            onTap: _cambiaCodice,
+            child: const ListTile(
+              leading: Icon(Icons.autorenew),
+              title: Text('Cambia il codice del dispositivo', style: _kItemTitle),
+              subtitle: Text(
+                'solo se un altro dispositivo mostra lo stesso codice',
+                style: _kItemDesc,
+              ),
+            ),
           ),
           if (debugAndroidSectionOverride ?? Platform.isAndroid) ...[
             const SizedBox(height: 24),

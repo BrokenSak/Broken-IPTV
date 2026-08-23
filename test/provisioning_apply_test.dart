@@ -170,6 +170,69 @@ void main() {
     expect(container.read(syncProvider).code, 'MNPQRSTUVWXY');
   });
 
+  group('il codice del dispositivo è suo (84° giro)', () {
+    // ⚠️ Segnalato dall'utente: «sull'exe e sul cell ho lo stesso codice, è
+    // possibile?». Sì: il codice del dispositivo veniva **copiato** dal codice
+    // di sincronizzazione quando ce n'era già uno, regola che aveva senso
+    // finché il codice di sync era di una persona sola (67° giro). Dal 70°
+    // giro è quello dell'**utenza**, condiviso da tutti i suoi dispositivi —
+    // quindi due dispositivi finivano per mostrare lo stesso codice, e per il
+    // pannello erano un dispositivo solo.
+    test('non si copia dal codice di sincronizzazione', () async {
+      await StorageService.prefsBox.put('sync_code', 'MNPQRSTUVWXY');
+
+      final codice = DeviceCode.read();
+
+      expect(codice, isNot('MNPQRSTUVWXY'),
+          reason: 'due dispositivi della stessa utenza avrebbero lo stesso codice');
+      expect(codice.length, 12);
+    });
+
+    test('una volta creato non cambia più da solo', () async {
+      final primo = DeviceCode.read();
+      await StorageService.prefsBox.put('sync_code', 'MNPQRSTUVWXY');
+
+      expect(DeviceCode.read(), primo,
+          reason: 'cambiarlo di nascosto scollegherebbe il dispositivo dal pannello');
+    });
+
+    test("rigenera() dà un'identità nuova, ed è l'unico modo", () async {
+      final primo = DeviceCode.read();
+
+      final secondo = DeviceCode.rigenera();
+
+      expect(secondo, isNot(primo));
+      expect(DeviceCode.read(), secondo, reason: 'ed è quello che resta');
+    });
+  });
+
+  test('la sincronizzazione si riallinea anche senza niente da applicare',
+      () async {
+    // ⚠️ Dall'81° giro un 403 butta via il codice di sincronizzazione. Se il
+    // riallineamento stesse dopo il controllo "c'è qualcosa di nuovo?", il
+    // dispositivo non lo riadotterebbe mai più — l'utenza non ha motivo di
+    // essere risalvata. Trovato sul PC dell'utente: "Non attiva" mentre la sua
+    // utenza aveva i preferiti condivisi accesi.
+    final service = _FakeProvisioning(
+      _profile(syncCode: 'MNPQRSTUVWXY', fromAccount: true),
+    );
+    final container = containerWith(service);
+    await container.read(provisioningProvider.notifier).checkAndApply();
+    expect(container.read(syncProvider).code, 'MNPQRSTUVWXY');
+
+    // Il server dice di no e il dispositivo si spegne da solo...
+    container.read(syncProvider.notifier).disable(refused: true);
+    expect(container.read(syncProvider).code, isNull);
+
+    // ...poi ricontrolla: stesso invio, niente di nuovo da applicare.
+    final applicato =
+        await container.read(provisioningProvider.notifier).checkAndApply();
+
+    expect(applicato, isFalse, reason: 'la playlist non si riapplica');
+    expect(container.read(syncProvider).code, 'MNPQRSTUVWXY',
+        reason: "ma il codice dell'utenza si': lo dice lei che e' acceso");
+  });
+
   test('niente in attesa: non tocca nulla', () async {
     final container = containerWith(_FakeProvisioning(null));
 
