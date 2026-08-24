@@ -1,7 +1,7 @@
 {
-  "build": 52,
-  "version": "1.16.0",
-  "notes": "La sincronizzazione adesso dice il vero: \"Attiva\" solo quando funziona davvero, e se il servizio non l'accetta piu' lo dice invece di far finta di niente. In Impostazioni l'utenza si legge dentro Account (\"Utenza attiva: nome utente\") e il nome scritto nel pannello non compare piu'. Un dispositivo puo' avere un indirizzo suo, deciso dal pannello, restando nello stesso gruppo di preferiti degli altri.",
+  "build": 55,
+  "version": "1.17.0",
+  "notes": "Se aggiornando la lista qualcosa va storto, l'app non resta piu' bloccata sulla schermata di aggiornamento: dopo un po' compare \"Lascia perdere\", e un catalogo che non risponde adesso lo dice invece di restare a girare all'infinito. Ogni dispositivo ha un codice suo — prima EXE e telefono potevano mostrare lo stesso — e se capita, in Impostazioni c'e' \"Cambia il codice del dispositivo\". Su Windows a schermo intero la freccia del mouse si vede appena la muovi e sparisce solo dopo qualche secondo che sta ferma.",
   "apk": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.apk",
   "exe": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.exe"
 }
