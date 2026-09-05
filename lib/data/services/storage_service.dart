@@ -13,6 +13,7 @@ class StorageService {
   static const catalogCacheBoxName = 'catalog_cache';
   static const downloadsBoxName = 'downloads';
   static const tombstonesBoxName = 'sync_tombstones';
+  static const adultBoxName = 'adult_flags';
 
   static late Box<Map> profilesBox;
   static late Box prefsBox;
@@ -31,6 +32,13 @@ class StorageService {
   /// `fav:<key>` / `prog:<key>` → epoch ms. Without these a removal would be
   /// undone by the first device that still has the item (see [SyncTombstones]).
   static late Box<int> tombstonesBox;
+
+  /// Verdetto "è roba per adulti" per i singoli film/serie/canali salvati qui,
+  /// keyed `vod:<id>` / `series:<id>` / `live:<id>` (vedi [AdultMemory]). Serve
+  /// perché l'elenco dei porno arriva dalla rete secondi dopo il disegno della
+  /// schermata: senza memoria, Preferiti e Continua a guardare partirebbero
+  /// vuoti a ogni avvio.
+  static late Box<bool> adultBox;
 
   /// Reliable local store for profile passwords (obfuscated). Kept in Hive
   /// because flutter_secure_storage has proven unreliable across platforms for
@@ -60,5 +68,6 @@ class StorageService {
     catalogCacheBox = await Hive.openLazyBox<Map>(catalogCacheBoxName);
     downloadsBox = await Hive.openBox<Map>(downloadsBoxName);
     tombstonesBox = await Hive.openBox<int>(tombstonesBoxName);
+    adultBox = await Hive.openBox<bool>(adultBoxName);
   }
 }

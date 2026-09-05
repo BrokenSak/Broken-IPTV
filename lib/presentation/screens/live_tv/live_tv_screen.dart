@@ -8,6 +8,7 @@ import '../../../core/ui_mode.dart';
 import '../../../data/models/channel.dart';
 import '../../../data/models/epg_program.dart';
 import '../../../data/models/favorite_item.dart';
+import '../../../state/adult_gate.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart';
 import '../../../state/profile_providers.dart';
@@ -15,6 +16,7 @@ import '../../common/catalog_scaffold.dart';
 import '../../common/error_retry.dart';
 import '../../common/favorite_button.dart';
 import '../../common/grid_metrics.dart';
+import '../../common/lista_in_attesa.dart';
 import '../../common/tv_focusable.dart';
 
 class LiveTvScreen extends ConsumerStatefulWidget {
@@ -64,6 +66,13 @@ class _LiveTvScreenState extends ConsumerState<LiveTvScreen> {
     }
 
     final categories = ref.watch(liveCategoriesProvider);
+    // Il conteggio passa dal cancello come la lista: il numero scritto nella
+    // barra non deve tradire quello che il filtro sta nascondendo.
+    final gate = ref.watch(liveGateProvider);
+    final nPreferiti = ref
+        .watch(favoritesProvider)
+        .where((f) => f.type == FavoriteType.live && gate.ammette(f.id))
+        .length;
     return CatalogScaffold(
       title: 'TV',
       onSearch: (q) => setState(() => _query = q),
@@ -71,8 +80,7 @@ class _LiveTvScreenState extends ConsumerState<LiveTvScreen> {
         id: _selectedCategoryId ?? kFavoritesCategoryId,
         categorie: categories.value ?? const [],
         conteggi: ref.watch(liveCategoryCountsProvider).value ?? const {},
-        preferiti:
-            ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.live).length,
+        preferiti: nPreferiti,
       ),
       body: categories.when(
         data: (cats) {
@@ -84,8 +92,7 @@ class _LiveTvScreenState extends ConsumerState<LiveTvScreen> {
                 categories: cats,
                 selectedId: _selectedCategoryId!,
                 counts: counts,
-                favoritesCount:
-                    ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.live).length,
+                favoritesCount: nPreferiti,
                 onSelect: (id) => setState(() => _selectedCategoryId = id),
               ),
               const VerticalDivider(width: 1),
@@ -134,12 +141,15 @@ class _LiveFavorites extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final adultIds = ref.watch(adultLiveIdsProvider).value ?? const <String>{};
-    final favs = ref
-        .watch(favoritesProvider)
-        .where((f) => f.type == FavoriteType.live && !adultIds.contains(f.id))
-        .toList();
+    final gate = ref.watch(liveGateProvider);
+    final tutti =
+        ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.live).toList();
+    final favs = tutti.where((f) => gate.ammette(f.id)).toList();
     if (favs.isEmpty) {
+      // Vuoto perché non c'è niente, o perché non sappiamo ancora cosa sono?
+      if (tutti.any((f) => gate.incerto(f.id))) {
+        return ListaInAttesa(fallito: gate.catalogoFallito);
+      }
       return Center(
         child: Text(isTvMode()
             ? 'Nessun canale preferito. Tieni premuto OK su un canale per aggiungerlo.'

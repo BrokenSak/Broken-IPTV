@@ -10,6 +10,7 @@ import '../../../data/models/favorite_item.dart';
 import '../../../data/models/vod_item.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart' show xtreamSessionProvider;
+import '../../../state/adult_gate.dart';
 import '../../../state/vod_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/poster_image.dart';
@@ -18,6 +19,7 @@ import '../../common/catalog_scaffold.dart';
 import '../../common/error_retry.dart';
 import '../../common/favorite_button.dart';
 import '../../common/grid_metrics.dart';
+import '../../common/lista_in_attesa.dart';
 import '../../common/remove_button.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
@@ -54,6 +56,20 @@ class _VodScreenState extends ConsumerState<VodScreen> {
     final totaleOra = contiOra.entries
         .where((e) => !adultiOra.contains(e.key))
         .fold<int>(0, (a, e) => a + e.value);
+    // I due conteggi passano dal cancello come le liste: il numero scritto
+    // nella barra non deve tradire quello che il filtro sta nascondendo.
+    final gate = ref.watch(vodGateProvider);
+    final nPreferiti = ref
+        .watch(favoritesProvider)
+        .where((f) => f.type == FavoriteType.vod && gate.ammette(f.id))
+        .length;
+    final nContinua = ref.watch(watchProgressProvider).isEmpty
+        ? 0
+        : ref
+            .read(watchProgressRepositoryProvider)
+            .continueMovies()
+            .where((p) => gate.ammette(p.vodId))
+            .length;
     return CatalogScaffold(
       title: 'Film',
       onSearch: (q) => setState(() => _query = q),
@@ -61,10 +77,8 @@ class _VodScreenState extends ConsumerState<VodScreen> {
         id: _selectedCategoryId ?? kContinueCategoryId,
         categorie: catsOra,
         conteggi: contiOra,
-        preferiti: ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.vod).length,
-        continua: ref.watch(watchProgressProvider).isEmpty
-            ? 0
-            : ref.read(watchProgressRepositoryProvider).continueMovies().length,
+        preferiti: nPreferiti,
+        continua: nContinua,
         tutti: totaleOra,
         recenti: totaleOra > 100 ? 100 : totaleOra,
       ),
@@ -87,16 +101,15 @@ class _VodScreenState extends ConsumerState<VodScreen> {
                 showRecent: true,
                 allCount: total,
                 recentCount: total > 100 ? 100 : total,
-                favoritesCount:
-                    ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.vod).length,
-                continueCount:
-                    ref.watch(watchProgressProvider).isEmpty
-                        ? 0
-                        : ref.read(watchProgressRepositoryProvider).continueMovies().length,
+                favoritesCount: nPreferiti,
+                continueCount: nContinua,
                 onSelect: (id) => setState(() => _selectedCategoryId = id),
               ),
               const VerticalDivider(width: 1),
-              Expanded(child: _content()),
+              // adultCatIds arriva da qui, già pronto: se le viste d'insieme
+              // se lo andassero a prendere da sole ci sarebbe un fotogramma
+              // in cui non lo sanno ancora, e in quel fotogramma c'è il porno.
+              Expanded(child: _content(adultCatIds)),
             ],
           );
         },
@@ -113,16 +126,16 @@ class _VodScreenState extends ConsumerState<VodScreen> {
     );
   }
 
-  Widget _content() {
+  Widget _content(Set<String> adultCatIds) {
     switch (_selectedCategoryId) {
       case kContinueCategoryId:
         return const _VodContinue();
       case kFavoritesCategoryId:
         return const _VodFavorites();
       case kAllCategoryId:
-        return const _VodAll();
+        return _VodAll(adultCats: adultCatIds);
       case kRecentCategoryId:
-        return const _VodRecent();
+        return _VodRecent(adultCats: adultCatIds);
       default:
         return _VodGrid(categoryId: _selectedCategoryId!);
     }
@@ -150,13 +163,15 @@ class _VodContinue extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(watchProgressProvider);
-    final adultIds = ref.watch(adultVodIdsProvider).value ?? const <String>{};
-    final items = ref
-        .read(watchProgressRepositoryProvider)
-        .continueMovies()
-        .where((p) => !adultIds.contains(p.vodId))
-        .toList();
+    final gate = ref.watch(vodGateProvider);
+    final tutti = ref.read(watchProgressRepositoryProvider).continueMovies();
+    final items = tutti.where((p) => gate.ammette(p.vodId)).toList();
     if (items.isEmpty) {
+      // Vuoto perché non c'è niente, o vuoto perché non sappiamo ancora cosa
+      // sono? Nel dubbio si aspetta invece di dire una bugia.
+      if (tutti.any((p) => gate.incerto(p.vodId))) {
+        return ListaInAttesa(fallito: gate.catalogoFallito);
+      }
       return const Center(child: Text('Niente da riprendere. Guarda un film per vederlo qui.'));
     }
     return GridView.builder(
@@ -247,12 +262,14 @@ class _VodFavorites extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final adultIds = ref.watch(adultVodIdsProvider).value ?? const <String>{};
-    final favs = ref
-        .watch(favoritesProvider)
-        .where((f) => f.type == FavoriteType.vod && !adultIds.contains(f.id))
-        .toList();
+    final gate = ref.watch(vodGateProvider);
+    final tutti =
+        ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.vod).toList();
+    final favs = tutti.where((f) => gate.ammette(f.id)).toList();
     if (favs.isEmpty) {
+      if (tutti.any((f) => gate.incerto(f.id))) {
+        return ListaInAttesa(fallito: gate.catalogoFallito);
+      }
       return Center(
         child: Text(isTvMode()
             ? 'Nessun film preferito. Tieni premuto OK su un film per aggiungerlo.'
@@ -266,12 +283,13 @@ class _VodFavorites extends ConsumerWidget {
 }
 
 class _VodAll extends ConsumerWidget {
-  const _VodAll();
+  const _VodAll({required this.adultCats});
+
+  final Set<String> adultCats;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final all = ref.watch(allVodProvider);
-    final adultCats = ref.watch(adultVodCategoryIdsProvider).value ?? const <String>{};
     return all.when(
       data: (items) {
         final visible = items.where((i) => !adultCats.contains(i.categoryId)).toList();
@@ -289,12 +307,13 @@ class _VodAll extends ConsumerWidget {
 }
 
 class _VodRecent extends ConsumerWidget {
-  const _VodRecent();
+  const _VodRecent({required this.adultCats});
+
+  final Set<String> adultCats;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final all = ref.watch(allVodProvider);
-    final adultCats = ref.watch(adultVodCategoryIdsProvider).value ?? const <String>{};
     return all.when(
       data: (items) {
         final sorted = items.where((i) => !adultCats.contains(i.categoryId)).toList()

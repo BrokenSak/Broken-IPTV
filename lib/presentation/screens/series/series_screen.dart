@@ -10,6 +10,7 @@ import '../../../data/models/favorite_item.dart';
 import '../../../data/models/series_item.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart' show xtreamSessionProvider;
+import '../../../state/adult_gate.dart';
 import '../../../state/series_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/poster_image.dart';
@@ -18,6 +19,7 @@ import '../../common/catalog_scaffold.dart';
 import '../../common/error_retry.dart';
 import '../../common/favorite_button.dart';
 import '../../common/grid_metrics.dart';
+import '../../common/lista_in_attesa.dart';
 import '../../common/remove_button.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
@@ -52,6 +54,20 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
     final totaleOra = contiOra.entries
         .where((e) => !adultiOra.contains(e.key))
         .fold<int>(0, (a, e) => a + e.value);
+    // I due conteggi passano dal cancello come le liste: il numero scritto
+    // nella barra non deve tradire quello che il filtro sta nascondendo.
+    final gate = ref.watch(seriesGateProvider);
+    final nPreferiti = ref
+        .watch(favoritesProvider)
+        .where((f) => f.type == FavoriteType.series && gate.ammette(f.id))
+        .length;
+    final nContinua = ref.watch(watchProgressProvider).isEmpty
+        ? 0
+        : ref
+            .read(watchProgressRepositoryProvider)
+            .continueSeries()
+            .where((p) => gate.ammette(p.seriesId))
+            .length;
     return CatalogScaffold(
       title: 'Serie',
       onSearch: (q) => setState(() => _query = q),
@@ -59,10 +75,8 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
         id: _selectedCategoryId ?? kContinueCategoryId,
         categorie: catsOra,
         conteggi: contiOra,
-        preferiti: ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.series).length,
-        continua: ref.watch(watchProgressProvider).isEmpty
-            ? 0
-            : ref.read(watchProgressRepositoryProvider).continueSeries().length,
+        preferiti: nPreferiti,
+        continua: nContinua,
         tutti: totaleOra,
         recenti: totaleOra > 100 ? 100 : totaleOra,
       ),
@@ -85,16 +99,15 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
                 showRecent: true,
                 allCount: total,
                 recentCount: total > 100 ? 100 : total,
-                favoritesCount:
-                    ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.series).length,
-                continueCount:
-                    ref.watch(watchProgressProvider).isEmpty
-                        ? 0
-                        : ref.read(watchProgressRepositoryProvider).continueSeries().length,
+                favoritesCount: nPreferiti,
+                continueCount: nContinua,
                 onSelect: (id) => setState(() => _selectedCategoryId = id),
               ),
               const VerticalDivider(width: 1),
-              Expanded(child: _content()),
+              // adultCatIds arriva da qui, già pronto: se le viste d'insieme
+              // se lo andassero a prendere da sole ci sarebbe un fotogramma
+              // in cui non lo sanno ancora, e in quel fotogramma c'è il porno.
+              Expanded(child: _content(adultCatIds)),
             ],
           );
         },
@@ -111,16 +124,16 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
     );
   }
 
-  Widget _content() {
+  Widget _content(Set<String> adultCatIds) {
     switch (_selectedCategoryId) {
       case kContinueCategoryId:
         return const _SeriesContinue();
       case kFavoritesCategoryId:
         return const _SeriesFavorites();
       case kAllCategoryId:
-        return const _SeriesAll();
+        return _SeriesAll(adultCats: adultCatIds);
       case kRecentCategoryId:
-        return const _SeriesRecent();
+        return _SeriesRecent(adultCats: adultCatIds);
       default:
         return _SeriesGrid(categoryId: _selectedCategoryId!);
     }
@@ -148,13 +161,15 @@ class _SeriesContinue extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(watchProgressProvider);
-    final adultIds = ref.watch(adultSeriesIdsProvider).value ?? const <String>{};
-    final items = ref
-        .read(watchProgressRepositoryProvider)
-        .continueSeries()
-        .where((p) => !adultIds.contains(p.seriesId))
-        .toList();
+    final gate = ref.watch(seriesGateProvider);
+    final tutti = ref.read(watchProgressRepositoryProvider).continueSeries();
+    final items = tutti.where((p) => gate.ammette(p.seriesId)).toList();
     if (items.isEmpty) {
+      // Vuoto perché non c'è niente, o vuoto perché non sappiamo ancora cosa
+      // sono? Nel dubbio si aspetta invece di dire una bugia.
+      if (tutti.any((p) => gate.incerto(p.seriesId))) {
+        return ListaInAttesa(fallito: gate.catalogoFallito);
+      }
       return const Center(child: Text('Niente da riprendere. Guarda un episodio per vederlo qui.'));
     }
     return GridView.builder(
@@ -256,12 +271,14 @@ class _SeriesFavorites extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final adultIds = ref.watch(adultSeriesIdsProvider).value ?? const <String>{};
-    final favs = ref
-        .watch(favoritesProvider)
-        .where((f) => f.type == FavoriteType.series && !adultIds.contains(f.id))
-        .toList();
+    final gate = ref.watch(seriesGateProvider);
+    final tutti =
+        ref.watch(favoritesProvider).where((f) => f.type == FavoriteType.series).toList();
+    final favs = tutti.where((f) => gate.ammette(f.id)).toList();
     if (favs.isEmpty) {
+      if (tutti.any((f) => gate.incerto(f.id))) {
+        return ListaInAttesa(fallito: gate.catalogoFallito);
+      }
       return Center(
         child: Text(isTvMode()
             ? 'Nessuna serie preferita. Tieni premuto OK su una serie per aggiungerla.'
@@ -275,12 +292,13 @@ class _SeriesFavorites extends ConsumerWidget {
 }
 
 class _SeriesAll extends ConsumerWidget {
-  const _SeriesAll();
+  const _SeriesAll({required this.adultCats});
+
+  final Set<String> adultCats;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final all = ref.watch(allSeriesProvider);
-    final adultCats = ref.watch(adultSeriesCategoryIdsProvider).value ?? const <String>{};
     return all.when(
       data: (items) {
         final visible = items.where((i) => !adultCats.contains(i.categoryId)).toList();
@@ -298,12 +316,13 @@ class _SeriesAll extends ConsumerWidget {
 }
 
 class _SeriesRecent extends ConsumerWidget {
-  const _SeriesRecent();
+  const _SeriesRecent({required this.adultCats});
+
+  final Set<String> adultCats;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final all = ref.watch(allSeriesProvider);
-    final adultCats = ref.watch(adultSeriesCategoryIdsProvider).value ?? const <String>{};
     return all.when(
       data: (items) {
         final sorted = items.where((i) => !adultCats.contains(i.categoryId)).toList()

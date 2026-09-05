@@ -10,6 +10,7 @@ import '../../../data/services/content_source.dart';
 import '../../../data/services/device_mode_service.dart';
 import '../../../data/services/provisioning_service.dart';
 import '../../../data/services/speed_test_service.dart';
+import '../../../data/services/adult_memory.dart';
 import '../../../data/services/storage_service.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart';
@@ -84,6 +85,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await StorageService.favoritesBox.clear();
     await StorageService.watchProgressBox.clear();
     await StorageService.catalogCacheBox.clear();
+    // Via anche i verdetti "è roba per adulti": senza preferiti e senza
+    // cronologia non descrivono più niente.
+    await AdultMemory.azzera();
     // Bulk EPG files (one per profile), best-effort.
     try {
       final dir = await getApplicationSupportDirectory();
