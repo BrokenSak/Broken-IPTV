@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
 import 'core/fullscreen.dart';
+import 'core/portable.dart';
 import 'data/services/device_mode_service.dart';
 import 'data/services/storage_service.dart';
 import 'state/sync_providers.dart';
@@ -14,6 +15,12 @@ import 'state/sync_providers.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  try {
+    await Portable.init();
+  } on FileSystemException {
+    runApp(const _FolderNotWritable());
+    return;
+  }
   await StorageService.init();
 
   // Ask the OS once whether this is a TV, and cache it: the focus policy needs
@@ -57,6 +64,32 @@ void main() async {
   ));
 }
 
+/// La versione portatile non può scrivere accanto a sé (CD, chiavetta protetta,
+/// cartella di sistema).
+class _FolderNotWritable extends StatelessWidget {
+  const _FolderNotWritable();
+
+  @override
+  Widget build(BuildContext context) => const MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: Scaffold(
+          backgroundColor: Colors.black,
+          body: Center(
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: Text(
+                'In questa cartella non si può scrivere.\n\n'
+                'Sposta la cartella di Broken IPTV sul desktop o su una chiavetta '
+                'non protetta e riaprila.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white, fontSize: 18),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
 /// Uploads pending sync changes when the user closes the window, then really
 /// closes it.
 ///
@@ -79,6 +112,11 @@ class _SyncOnWindowClose with WindowListener {
           .read(syncProvider.notifier)
           .syncIfChanged()
           .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    // Dopo destroy() il processo finisce di colpo (windows/runner/main.cpp):
+    // quello che non è su disco adesso è perso.
+    try {
+      await StorageService.flush().timeout(const Duration(seconds: 3));
     } catch (_) {}
     try {
       await windowManager.destroy();

@@ -38,6 +38,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  ::CoUninitialize();
+  // The window is closed and Dart has already synced and flushed its data
+  // (_SyncOnWindowClose in main.dart). Tearing the Flutter engine down from
+  // here crashes inside flutter_windows.dll (0xc0000005), and Windows then
+  // writes the app's memory, playlist password included, to disk. Leave
+  // without the teardown: the system reclaims everything.
+  ::ShowWindow(window.GetHandle(), SW_HIDE);
+  ::TerminateProcess(::GetCurrentProcess(), EXIT_SUCCESS);
   return EXIT_SUCCESS;
 }

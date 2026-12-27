@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../core/portable.dart';
 import '../data/models/xtream_profile.dart';
 import '../data/repositories/profile_repository.dart';
 import '../data/services/playlist_scope.dart';
@@ -18,7 +19,9 @@ final secureStorageProvider = Provider<FlutterSecureStorage>((ref) {
 });
 
 final secureCredentialsServiceProvider = Provider<SecureCredentialsService>((ref) {
-  return SecureCredentialsService(ref.watch(secureStorageProvider));
+  return SecureCredentialsService(
+    Portable.active ? null : ref.watch(secureStorageProvider),
+  );
 });
 
 final profileRepositoryProvider = Provider<ProfileRepository>((ref) {

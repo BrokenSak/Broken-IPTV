@@ -52,15 +52,47 @@ VERSION_URL="https://raw.githubusercontent.com/BrokenSak/Broken-IPTV/main/versio
 # Un campo del JSON in ingresso.
 campo() { node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8"))[process.argv[1]])' "$1"; }
 
+# La versione portatile: la build Windows appena fatta, più il file che la fa
+# diventare portatile e i file di Visual C++, che su un PC altrui possono mancare.
+#   portatile <cartella dentro lo zip> <zip>
+portatile() {
+  local base="build/portatile" crt
+  crt="$(ls -d "/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Redist/MSVC/"*/x64/Microsoft.VC*.CRT | tail -1)"
+  rm -rf "$base"
+  mkdir -p "$base/$1"
+  cp -r build/windows/x64/runner/Release/. "$base/$1/"
+  cp "$crt"/msvcp140*.dll "$crt"/vcruntime140*.dll "$base/$1/"
+  cp installer/portatile.txt "$base/$1/portatile.txt"
+  rm -f "$2"
+  # Il tar di Windows, che sa scrivere gli zip: quello di Git Bash no.
+  /c/Windows/System32/tar.exe -a -c -f "$2" -C "$base" "$1"
+}
+
+# L'antivirus a volte tiene aperto l'EXE appena creato e Inno Setup si arrende
+# ("EndUpdateResource failed"): dopo qualche secondo passa.
+installer() {
+  local giro
+  for giro in 1 2 3; do
+    "$ISCC" "$1" >/dev/null && return 0
+    sleep 5
+  done
+  return 1
+}
+
 msg() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 versione_apk() { "$AAPT" dump badging "$1" 2>/dev/null | head -1; }
 
 comando_beta() {
   msg "1/6  Controlli (analyze + test): niente build su codice rotto."
-  flutter analyze
   rm -rf build/unit_test_assets 2>/dev/null || true
-  flutter test
+  # Insieme: non dipendono l'uno dall'altro.
+  flutter analyze & local analisi=$!
+  flutter test & local prove=$!
+  local esito=0
+  wait "$analisi" || esito=1
+  wait "$prove" || esito=1
+  [ "$esito" = 0 ] || { echo "Controlli falliti: non compilo." >&2; exit 1; }
 
   # Si costruiscono DUE app, non una:
   #   prova   = quella che installi tu, pacchetto e dati suoi, si affianca
@@ -77,9 +109,12 @@ comando_beta() {
   msg "4/6  Windows: copia di prova e gemella stabile"
   powershell -Command "Get-Process | Where-Object {\$_.Name -match 'broken_iptv|BrokenIPTV'} | Stop-Process -Force -ErrorAction SilentlyContinue" 2>/dev/null || true
   flutter build windows --release --dart-define=BETA=true
-  "$ISCC" installer/broken_iptv_prova.iss >/dev/null
+  installer installer/broken_iptv_prova.iss
+  mkdir -p "app pronte"
+  portatile "Broken IPTV Prova" "app pronte/BrokenIPTVProvaPortatile.zip"
   flutter build windows --release
-  "$ISCC" installer/broken_iptv.iss >/dev/null
+  installer installer/broken_iptv.iss
+  portatile "Broken IPTV" "app pronte/BrokenIPTVPortatile.zip"
 
   msg "5/6  Copia in 'app pronte/'"
   mkdir -p "app pronte"
@@ -91,7 +126,7 @@ comando_beta() {
   versione_apk "app pronte/BrokenIPTV.apk"
 
   msg "6/6  Carico sulla PRE-RELEASE (nessuno la riceve automaticamente)"
-  gh release upload "$REPO_TAG_BETA"     "app pronte/BrokenIPTVProva.apk" "app pronte/BrokenIPTVProva.exe"     "app pronte/BrokenIPTV.apk" "app pronte/BrokenIPTV.exe" --clobber
+  gh release upload "$REPO_TAG_BETA"     "app pronte/BrokenIPTVProva.apk" "app pronte/BrokenIPTVProva.exe"     "app pronte/BrokenIPTV.apk" "app pronte/BrokenIPTV.exe"     "app pronte/BrokenIPTVProvaPortatile.zip" "app pronte/BrokenIPTVPortatile.zip" --clobber
   if [ $# -gt 0 ]; then
     gh release edit "$REPO_TAG_BETA" --notes "$1"
   fi
@@ -101,6 +136,7 @@ comando_beta() {
 Fatto. Da installare tu (si affianca all'app vera, non la sostituisce):
   Firestick   adb install -r "app pronte/BrokenIPTVProva.apk"
   Windows     lancia "app pronte/BrokenIPTVProva.exe"
+  Portatile   estrai "app pronte/BrokenIPTVProvaPortatile.zip"
   Telefono    https://github.com/BrokenSak/Broken-IPTV/releases/download/$REPO_TAG_BETA/BrokenIPTVProva.apk
 
 La copia di prova ha playlist e preferiti SUOI, e non si
@@ -125,7 +161,10 @@ comando_promuovi() {
   # sarebbe potuto affiancare).
   msg "1/4  Scarico dalla beta la gemella stabile (non ricostruisco)"
   gh release download "$REPO_TAG_BETA" --dir "$tmp" \
-    --pattern 'BrokenIPTV.apk' --pattern 'BrokenIPTV.exe' --clobber
+    --pattern 'BrokenIPTV.apk' --pattern 'BrokenIPTV.exe' \
+    --pattern 'BrokenIPTVPortatile.zip' --clobber
+  # gh non si lamenta se un file manca: la portatile vecchia resterebbe online.
+  [ -f "$tmp/BrokenIPTVPortatile.zip" ] || { echo "Nella beta manca la portatile." >&2; exit 1; }
 
   local badging build versione
   badging="$(versione_apk "$tmp/BrokenIPTV.apk")"
@@ -143,7 +182,7 @@ comando_promuovi() {
 
   msg "2/4  Asset sulla release stabile (PRIMA di version.json)"
   gh release upload "$REPO_TAG_STABILE" \
-    "$tmp/BrokenIPTV.apk" "$tmp/BrokenIPTV.exe" --clobber
+    "$tmp/BrokenIPTV.apk" "$tmp/BrokenIPTV.exe" "$tmp/BrokenIPTVPortatile.zip" --clobber
 
   msg "3/4  version.json"
   # Le impronte dei file: l'app non apre un aggiornamento che non corrisponde.

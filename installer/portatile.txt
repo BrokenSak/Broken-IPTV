@@ -1,0 +1,12 @@
+﻿BROKEN IPTV - VERSIONE PORTATILE
+
+Avvia "broken_iptv.exe": non serve installare niente.
+
+NON CANCELLARE QUESTO FILE. Dice al programma di tenere playlist, preferiti e
+progressi nella cartella "dati" qui accanto, invece che nel computer.
+
+Per aggiornare: chiudi il programma, estrai lo zip nuovo e copia i suoi file
+sopra questi. La cartella "dati" non viene toccata.
+
+ATTENZIONE: nella cartella "dati" c'e' anche la password della playlist, solo
+mascherata. Chi prende la chiavetta puo' usare il tuo abbonamento.

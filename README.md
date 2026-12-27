@@ -28,6 +28,7 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 |---|---|---|
 | **Android** — telefono, tablet e TV | `BrokenIPTV.apk` | App sideload: Play Protect può chiedere conferma («Più dettagli» → «Installa comunque») |
 | **Windows** 10/11 | `BrokenIPTV.exe` | Installer per utente, nessun privilegio di amministratore |
+| **Windows** 10/11, senza installare | `BrokenIPTVPortatile.zip` | Si estrae e si avvia, anche da chiavetta. I dati, password della playlist compresa, stanno nella cartella `dati`: chi ha la chiavetta ha anche quelli |
 
 ## Caratteristiche
 

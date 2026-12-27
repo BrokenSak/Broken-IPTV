@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/build_channel.dart';
+import '../core/portable.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -42,6 +43,16 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
 
   Future<void> downloadAndInstall(UpdateInfo info) async {
     if (state.downloading) return;
+    // L'installer metterebbe sul PC una seconda copia, senza i dati di questa.
+    if (Portable.active) {
+      try {
+        await Process.start('explorer.exe', const [Portable.downloadUrl],
+            mode: ProcessStartMode.detached);
+      } catch (_) {
+        state = const UpdateDownloadState(error: 'Non riesco ad aprire il browser.');
+      }
+      return;
+    }
     state = const UpdateDownloadState(downloading: true);
     try {
       final dir = await getTemporaryDirectory();

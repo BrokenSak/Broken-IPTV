@@ -5,6 +5,7 @@ import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/build_channel.dart';
+import '../../core/portable.dart';
 import 'playlist_scope.dart';
 
 /// Thin wrapper around the local Hive boxes used across the app.
@@ -79,6 +80,19 @@ class StorageService {
     await PlaylistScope.adoptLegacy();
   }
 
+  /// Scrive su disco quello che è ancora in volo.
+  static Future<void> flush() => Future.wait([
+        profilesBox.flush(),
+        prefsBox.flush(),
+        favoritesBox.flush(),
+        watchProgressBox.flush(),
+        credentialsBox.flush(),
+        catalogCacheBox.flush(),
+        downloadsBox.flush(),
+        tombstonesBox.flush(),
+        adultBox.flush(),
+      ]);
+
   static const _boxNames = [
     profilesBoxName,
     prefsBoxName,
@@ -94,7 +108,11 @@ class StorageService {
   /// `%APPDATA%`, non più Documenti: quella cartella spesso la sincronizza
   /// OneDrive, che così si prendeva anche le password della playlist (e teneva
   /// aperti i file mentre l'app li scriveva).
+  ///
+  /// ⚠️ La portatile esce subito: non deve toccare i dati della copia installata.
   static Future<String> _windowsDirectory() async {
+    final portable = Portable.dataPath;
+    if (portable != null) return portable;
     String of(Directory d) => kDataSubdirectory == null
         ? d.path
         : '${d.path}${Platform.pathSeparator}$kDataSubdirectory';

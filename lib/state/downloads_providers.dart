@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/portable.dart';
 import '../data/models/download_item.dart';
 import '../data/repositories/downloads_repository.dart';
 import '../data/services/download_service.dart';
@@ -26,7 +27,12 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
     final repo = ref.watch(downloadsRepositoryProvider);
     // Anything not completed on load was interrupted by an app close (partial
     // files were removed on error): surface as failed so the user can retry.
+    final portable = Portable.dataPath;
     final items = repo.getAll().map((it) {
+      final saved = it.filePath;
+      if (portable != null && saved != null) {
+        it = it.copyWith(filePath: Portable.rebaseDownload(saved, portable));
+      }
       return it.isCompleted
           ? it
           : it.copyWith(status: DownloadStatus.failed, error: 'Interrotto');

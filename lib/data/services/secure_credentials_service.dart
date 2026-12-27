@@ -20,9 +20,11 @@ import 'storage_service.dart';
 /// file; the OS secure store still holds a properly encrypted copy where it
 /// works. Result: passwords survive on every device.
 class SecureCredentialsService {
+  /// Senza [_storage] resta solo la copia in Hive: è il caso della versione
+  /// portatile, che non deve lasciare chiavi nel PC che la ospita.
   SecureCredentialsService(this._storage);
 
-  final FlutterSecureStorage _storage;
+  final FlutterSecureStorage? _storage;
 
   String _keyFor(String profileId) => 'xtream_password_$profileId';
 
@@ -63,7 +65,7 @@ class SecureCredentialsService {
     // Best-effort mirror into the OS secure store (ignored if it throws or is
     // unavailable on this device).
     try {
-      await _storage.write(key: key, value: password);
+      await _storage?.write(key: key, value: password);
     } catch (_) {}
   }
 
@@ -76,7 +78,7 @@ class SecureCredentialsService {
     // Older installs (before the Hive store existed) kept it only in the OS
     // secure store: read it there and backfill Hive so it stays reliable.
     try {
-      final v = await _storage.read(key: key);
+      final v = await _storage?.read(key: key);
       if (v != null && v.isNotEmpty) {
         await StorageService.credentialsBox.put(key, _obfuscate(v));
         return v;
@@ -89,7 +91,7 @@ class SecureCredentialsService {
     final key = _keyFor(profileId);
     await StorageService.credentialsBox.delete(key);
     try {
-      await _storage.delete(key: key);
+      await _storage?.delete(key: key);
     } catch (_) {}
   }
 }

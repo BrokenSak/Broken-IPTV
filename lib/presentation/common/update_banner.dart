@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/portable.dart';
 import '../../core/theme/app_theme.dart';
 import '../../state/update_providers.dart';
 import 'tv_focusable.dart';
@@ -69,8 +70,8 @@ class UpdateBanner extends ConsumerWidget {
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Text('Aggiorna',
-                    style: TextStyle(color: Colors.black, fontWeight: FontWeight.w700)),
+                child: Text(Portable.active ? 'Scarica' : 'Aggiorna',
+                    style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w700)),
               ),
             ),
         ],
