@@ -277,17 +277,15 @@ void main() {
     await _auditScreen(tester, const SettingsScreen(), name: 'Impostazioni');
   });
 
-  testWidgets('playlist a mano (campi + salva)', (tester) async {
+  testWidgets('modulo della playlist (campi + salva)', (tester) async {
     await _auditScreen(tester, const AddProfileScreen(),
-        name: 'Playlist a mano',
+        name: 'Modulo playlist',
         // Atterra sul wrapper di navigazione del primo campo.
         expectAutofocus: false);
   });
 
-  testWidgets('schermata di attesa della playlist', (tester) async {
-    // Un solo premibile: la via a mano, sotto il codice (74° giro). Prende
-    // l'autofocus, quindi qui l'assertion vale.
-    await _auditScreen(tester, const ProfilesScreen(), name: 'Attesa playlist');
+  testWidgets('nessuna playlist', (tester) async {
+    await _auditScreen(tester, const ProfilesScreen(), name: 'Nessuna playlist');
   });
 
   testWidgets('dettaglio film', (tester) async {

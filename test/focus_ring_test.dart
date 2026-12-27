@@ -115,8 +115,7 @@ void main() {
     // la riga mentre lo stop del focus copriva solo il nome, e l'anello usciva
     // più stretto della cosa che doveva incorniciare.
     //
-    // Dall'81° giro il punto d'atterraggio è la riga del **codice del
-    // dispositivo** (la scheda della playlist non c'è più): è lì che si misura,
+    // Il punto d'atterraggio è la riga della playlist: è lì che si misura,
     // perché è l'unica con l'anello acceso all'arrivo.
     debugDeviceModeOverride = DeviceMode.tv;
 
@@ -137,9 +136,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
     }
 
-    final label = find.textContaining('Codice di questo dispositivo');
+    final label = find.text('Modifica la playlist');
     final stop = find.ancestor(of: label, matching: find.byType(TvFocusable));
-    expect(stop, findsOneWidget, reason: 'la riga del codice deve avere il suo stop');
+    expect(stop, findsOneWidget, reason: 'la riga della playlist deve avere il suo stop');
 
     final surface = _decoratedRect(
       tester,

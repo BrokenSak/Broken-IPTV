@@ -290,11 +290,11 @@ void main() {
       await _auditScreen(tester, const DeviceModeScreen(), name: 'Scelta dispositivo');
     });
 
-    testWidgets('attesa playlist', (tester) async {
+    testWidgets('nessuna playlist', (tester) async {
       tester.view.physicalSize = _kFirestickPhysical;
       tester.view.devicePixelRatio = _kFirestickDpr;
       addTearDown(tester.view.reset);
-      await _auditScreen(tester, const ProfilesScreen(), name: 'Attesa playlist');
+      await _auditScreen(tester, const ProfilesScreen(), name: 'Nessuna playlist');
     });
 
     testWidgets('dettaglio film', (tester) async {

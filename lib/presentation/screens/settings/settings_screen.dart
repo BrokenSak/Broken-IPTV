@@ -1,28 +1,30 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../data/services/content_source.dart';
 import '../../../data/services/device_mode_service.dart';
-import '../../../data/services/provisioning_service.dart';
+import '../../../data/services/local_cache.dart';
 import '../../../data/services/speed_test_service.dart';
 import '../../../data/services/adult_memory.dart';
 import '../../../data/services/storage_service.dart';
+import '../../../data/services/sync_merge.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart';
 import '../../../state/player_settings_providers.dart';
 import '../../../state/profile_providers.dart';
-import '../../../state/provisioning_providers.dart';
 import '../../../state/series_providers.dart';
 import '../../../state/sync_providers.dart';
 import '../../../state/vod_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/app_dialogs.dart';
 import '../../common/tv_focusable.dart';
+import '../../common/tv_text_field.dart';
 
 // Shared text styles for settings: **bold** titles, *italic* descriptions.
 const _kSectionTitle = TextStyle(
@@ -42,9 +44,7 @@ const _kItemDesc = TextStyle(
 
 /// Gancio di test: la sezione "Modalità dispositivo" esiste solo su Android, e
 /// su un host Windows il layout vero della TV non si riprodurrebbe — quella
-/// sezione è proprio ciò che spinge giù il resto e fa uscire il codice dallo
-/// schermo. Senza questo, il test del codice visibile passava anche col layout
-/// rotto: cioè non serviva a niente.
+/// sezione è proprio ciò che spinge giù il resto.
 bool? debugAndroidSectionOverride;
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -76,7 +76,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context,
       title: 'Svuota cache?',
       message: 'Verranno eliminati preferiti, cronologia "Continua a guardare" e '
-          'immagini/cataloghi in cache. Le playlist salvate restano.',
+          'immagini/cataloghi in cache. La playlist resta.'
+          '${ref.read(syncProvider).enabled ? ' Con la sincronizzazione attiva, preferiti e cronologia tornano dagli altri dispositivi.' : ''}',
       confirmLabel: 'Svuota',
     );
     if (!ok) return;
@@ -84,19 +85,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await DefaultCacheManager().emptyCache();
     await StorageService.favoritesBox.clear();
     await StorageService.watchProgressBox.clear();
-    await StorageService.catalogCacheBox.clear();
     // Via anche i verdetti "è roba per adulti": senza preferiti e senza
     // cronologia non descrivono più niente.
     await AdultMemory.azzera();
-    // Bulk EPG files (one per profile), best-effort.
-    try {
-      final dir = await getApplicationSupportDirectory();
-      await for (final f in dir.list()) {
-        if (f is File && f.uri.pathSegments.last.startsWith('epg_')) {
-          await f.delete();
-        }
-      }
-    } catch (_) {}
+    await clearCatalogCache();
     ref.invalidate(favoritesProvider);
     ref.invalidate(watchProgressProvider);
     ref.invalidate(liveCategoriesProvider);
@@ -105,35 +97,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Dati personali eliminati.')),
-      );
-    }
-  }
-
-  /// Dà a questa installazione un codice nuovo.
-  ///
-  /// Due dispositivi con lo stesso codice sono un dispositivo solo per il
-  /// pannello: non si riconoscono, non possono avere indirizzi diversi, e
-  /// agganciarne uno riscrive la casellina dell'altro. Il codice vive qui,
-  /// quindi qui è l'unico posto da cui si possa rimediare.
-  Future<void> _cambiaCodice() async {
-    final ok = await showAppConfirmDialog(
-      context,
-      title: 'Cambiare il codice?',
-      message: "Serve solo se un altro dispositivo mostra il tuo stesso "
-          "codice. Quello che stai guardando adesso non varrà più: chi ti ha "
-          "dato l'applicazione dovrà riagganciarlo col codice nuovo, se no "
-          "non riceve più le correzioni della playlist. La playlist che hai "
-          "adesso resta com'è.",
-      confirmLabel: 'Cambia',
-    );
-    if (!ok) return;
-    DeviceCode.rigenera();
-    ref.invalidate(deviceCodeProvider);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Codice nuovo. Leggilo a chi ti configura l'app."),
-        ),
       );
     }
   }
@@ -150,42 +113,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       // (`_RigaLeggibile`), anche quelli che non fanno niente. Col D-pad una
       // lista scorre solo seguendo il focus: ciò su cui non ci si può fermare
       // non si può rileggere, e infatti la sincronizzazione "non si vedeva da
-      // nessuna parte" (segnalato) — il fuoco la scavalcava. Per lo stesso
-      // motivo il codice del dispositivo è tornato nella lista: da riga
-      // navigabile ci si torna sopra, e la barra fissa in fondo non serve più.
+      // nessuna parte" (segnalato) — il fuoco la scavalcava.
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          // ⚠️ La scheda della playlist non c'è più (81° giro, richiesta
-          // dell'utente): mostrava il **nome scritto nel pannello**, che è
-          // un'etichetta del proprietario ("Enrico Hoffman - Firestick
-          // Salone") e sulla TV di chi guarda non ci deve stare. L'unica cosa
-          // che identifica l'abbonamento per chi lo usa è il **suo nome
-          // utente**, ed è finito dentro la scheda Account, dove sta il resto
-          // di quello che si può dire dell'abbonamento.
-          const Text('Codice del dispositivo', style: _kSectionTitle),
+          const Text('Playlist', style: _kSectionTitle),
           const SizedBox(height: 8),
-          // Punto d'atterraggio del telecomando: è il primo premibile della
-          // lista ed è anche quello che serve "adesso, mentre qualcuno te lo
-          // chiede al telefono" (§7).
-          _RigaLeggibile(
-            autofocus: true,
-            child: _CodiceDispositivo(code: ref.watch(deviceCodeProvider)),
-          ),
-          // ⚠️ L'unica cosa configurabile rimasta sul dispositivo, e non è
-          // una configurazione: è **identità**, e il codice vive solo qui
-          // (84° giro). Serve quando due dispositivi mostrano lo stesso
-          // codice — succedeva ai dispositivi vecchi, che se lo copiavano
-          // dal codice di sincronizzazione dell'utenza.
           TvFocusable(
             borderRadius: 14,
-            onTap: _cambiaCodice,
-            child: const ListTile(
-              leading: Icon(Icons.autorenew),
-              title: Text('Cambia il codice del dispositivo', style: _kItemTitle),
-              subtitle: Text(
-                'solo se un altro dispositivo mostra lo stesso codice',
-                style: _kItemDesc,
+            autofocus: true,
+            onTap: () => context.push('/profiles/add'),
+            child: const _Scheda(
+              child: Row(
+                children: [
+                  Icon(Icons.playlist_play, color: AppColors.textSecondary),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Modifica la playlist', style: _kItemTitle),
+                        SizedBox(height: 2),
+                        Text('indirizzo, utente, password o link M3U', style: _kItemDesc),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -282,10 +235,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 24),
           const Text('Sincronizzazione', style: _kSectionTitle),
           const SizedBox(height: 8),
-          const _RigaLeggibile(child: _SyncSection()),
+          const _SyncSection(),
           const SizedBox(height: 24),
-          // Sotto, non in mezzo: è informazione da leggere, non da raggiungere
-          // in fretta, e in cima rubava lo spazio al codice del dispositivo.
           const Text('Account', style: _kSectionTitle),
           const SizedBox(height: 8),
           const _RigaLeggibile(child: _AccountSection()),
@@ -313,49 +264,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
-/// Il codice del dispositivo, dentro la lista come riga navigabile.
-///
-/// Ci si può tornare sopra col telecomando (è dentro un [_RigaLeggibile]), che
-/// è la cosa che serve quando qualcuno al telefono ti chiede "leggimi il
-/// codice" mentre sei in fondo alle impostazioni.
-class _CodiceDispositivo extends StatelessWidget {
-  const _CodiceDispositivo({required this.code});
+/// Il riquadro di vetro delle righe di questa schermata.
+class _Scheda extends StatelessWidget {
+  const _Scheda({required this.child});
 
-  final String code;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.glassBorder),
       ),
-      child: Row(
-        children: [
-          const Icon(Icons.tv_outlined, color: AppColors.textSecondary, size: 20),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Text(
-              'Codice di questo dispositivo — leggilo a chi ti configura l\'app',
-              style: _kItemDesc,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            DeviceCode.grouped(code),
-            style: const TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 20,
-              letterSpacing: 2,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
-            ),
-          ),
-        ],
-      ),
+      child: child,
     );
   }
 }
@@ -371,10 +296,9 @@ class _CodiceDispositivo extends StatelessWidget {
 /// nemmeno **rileggere**. È il motivo per cui la sincronizzazione "non si vedeva
 /// da nessuna parte" (segnalato): il fuoco la scavalcava di netto.
 class _RigaLeggibile extends StatelessWidget {
-  const _RigaLeggibile({required this.child, this.autofocus = false});
+  const _RigaLeggibile({required this.child});
 
   final Widget child;
-  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -382,7 +306,6 @@ class _RigaLeggibile extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 4),
       child: TvFocusable(
         borderRadius: 14,
-        autofocus: autofocus,
         onTap: () {},
         child: child,
       ),
@@ -458,14 +381,14 @@ class _AccountSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final account = ref.watch(accountInfoProvider);
-    // L'utenza attiva su questo dispositivo. Non il nome che il proprietario le
-    // ha dato nel pannello (81° giro: quello è roba sua) ma il **nome utente**
-    // dell'abbonamento, l'unico che chi guarda possa riconoscere come suo.
+    // Il **nome utente** dell'abbonamento; una playlist M3U non ce l'ha, e
+    // allora vale il nome che le hai dato.
     final profiles = ref.watch(profilesProvider);
     final selectedId = ref.watch(selectedProfileIdProvider);
     final active = profiles.where((p) => p.id == selectedId).firstOrNull ??
         (profiles.isEmpty ? null : profiles.first);
-    final utente = active?.username.trim() ?? '';
+    final username = active?.username.trim() ?? '';
+    final utente = username.isEmpty ? (active?.name ?? '') : username;
 
     Widget scheda(List<Widget> rows) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -545,10 +468,7 @@ class _AccountSection extends ConsumerWidget {
           final max = a.maxConnections?.toString() ?? '?';
           row(Icons.lan_outlined, 'Connessioni', '$active / $max attive');
         }
-        // ⚠️ Niente riga "Server" (79° giro, richiesta dell'utente): era
-        // l'ultimo posto dell'app in cui l'indirizzo del pannello si leggeva a
-        // schermo, e chi guarda la TV non lo deve vedere — stessa ragione per
-        // cui qui compare il nome utente e non il nome scritto nel pannello.
+        // ⚠️ Niente riga "Server": chi guarda la TV non lo deve vedere.
         // `AccountInfo.serverUrl` resta: serve al codice, non agli occhi.
         return scheda(rows);
       },
@@ -556,18 +476,9 @@ class _AccountSection extends ConsumerWidget {
   }
 }
 
-/// Lo stato della sincronizzazione, in **sola lettura**.
+/// La sincronizzazione: si accende qui, senza chiedere niente a nessuno.
 ///
-/// ⚠️ Dal 72° giro qui non si configura più niente (richiesta dell'utente):
-/// niente codice da digitare, niente indirizzo, niente "genera codice", niente
-/// "sincronizza ora". Il motivo è che la sincronizzazione **si accende dal
-/// pannello del proprietario** e costa: ogni dispositivo che la usa scrive sul
-/// servizio. Un dispositivo che potesse accendersela da solo aggirerebbe
-/// l'interruttore dell'utenza — e chi la trovava spenta finiva a smanettare su
-/// un codice che non doveva toccare.
-///
-/// Niente elementi focusabili: non c'è nulla da premere, e un ink Material
-/// sarebbe una fermata cieca del D-pad (vedi [_SettingLabel]).
+/// Il primo dispositivo crea il codice, gli altri lo digitano.
 class _SyncSection extends ConsumerWidget {
   const _SyncSection();
 
@@ -580,72 +491,224 @@ class _SyncSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sync = ref.watch(syncProvider);
+    final notifier = ref.read(syncProvider.notifier);
     final truth = sync.truth;
     final attiva = truth == SyncTruth.attiva;
+    final code = sync.code;
 
-    // ⚠️ "Attiva" vuol dire **funziona**, non "ho un codice salvato" (81°
-    // giro, segnalato dall'utente: «dice attiva anche quando non è
-    // effettivamente attiva»). Il codice ce l'ha il dispositivo e non dipende
-    // da nessuno; che il server lo accetti sì, ed è quello che conta.
-    final String detail = switch (truth) {
-      SyncTruth.attiva => 'Ultimo aggiornamento ${_fmtWhen(sync.lastSyncAt!)}.',
-      SyncTruth.spentaDalPannello =>
-        'Il servizio non l\'accetta più per questo dispositivo.',
-      SyncTruth.maiRiuscita => 'Non è ancora riuscita a collegarsi.',
-      SyncTruth.nonRiuscita => sync.lastSyncAt == null
-          ? 'L\'ultimo tentativo non è riuscito.'
-          : 'L\'ultimo tentativo non è riuscito · aggiornata fino al '
-              '${_fmtWhen(sync.lastSyncAt!)}.',
-      SyncTruth.spenta => 'Nessuno l\'ha accesa su questo dispositivo.',
+    // "Attiva" vuol dire **funziona**, non "ho un codice salvato".
+    final (String title, String detail) = switch (truth) {
+      SyncTruth.spenta => (
+          'Non attiva',
+          'Riprendi film e serie dal punto esatto su ogni dispositivo, con gli '
+              'stessi preferiti. Attivala qui, poi inserisci il codice sugli '
+              'altri dispositivi.'
+        ),
+      SyncTruth.attiva => ('Attiva', 'Ultimo aggiornamento ${_fmtWhen(sync.lastSyncAt!)}.'),
+      SyncTruth.maiRiuscita => sync.running
+          ? ('Mi collego…', 'Un momento.')
+          : ('Non collegata', 'Non è ancora riuscita a collegarsi.'),
+      SyncTruth.nonRiuscita => (
+          'Non aggiornata',
+          'L\'ultimo tentativo non è riuscito · aggiornata fino al '
+              '${_fmtWhen(sync.lastSyncAt!)}.'
+        ),
     };
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.glassBorder),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            attiva ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
-            color: attiva ? AppColors.accent : AppColors.textSecondary,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
+    Future<void> insertCode() async {
+      final typed = await showDialog<String>(
+        context: context,
+        builder: (_) => const _SyncCodeDialog(),
+      );
+      if (typed != null && notifier.setCode(typed)) await notifier.syncNow();
+    }
+
+    Future<void> turnOff() async {
+      final ok = await showAppConfirmDialog(
+        context,
+        title: 'Disattivare la sincronizzazione?',
+        message: 'Solo su questo dispositivo. Preferiti e cronologia restano, ma '
+            'non si aggiornano più con gli altri. Per riattivarla ti servirà il '
+            'codice ${formatSyncCode(code!)}.',
+        confirmLabel: 'Disattiva',
+      );
+      if (ok) notifier.disable();
+    }
+
+    return Column(
+      children: [
+        _RigaLeggibile(
+          child: _Scheda(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(attiva ? 'Attiva' : 'Non attiva', style: _kItemTitle),
-                const SizedBox(height: 4),
-                const Text(
-                  'Film e serie li riprendi dal punto esatto su ogni '
-                  'dispositivo: quello che guardi in salotto lo continui dal '
-                  'telefono da dove sei rimasto, e i preferiti sono gli stessi '
-                  'ovunque.',
-                  style: _kItemDesc,
+                Icon(
+                  attiva ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+                  color: attiva ? AppColors.accent : AppColors.textSecondary,
                 ),
-                // Solo quando non è attiva: dirlo mentre funziona sarebbe una
-                // riga di istruzioni per una cosa già fatta.
-                if (!attiva) ...[
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Si accende solo dal pannello di chi ti ha dato '
-                    'l\'applicazione, perché ha un costo aggiuntivo.',
-                    style: _kItemDesc,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(title, style: _kItemTitle),
+                      const SizedBox(height: 4),
+                      Text(detail, style: _kItemDesc),
+                      if (code != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          formatSyncCode(code),
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 20,
+                            letterSpacing: 2,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Inseriscilo sugli altri dispositivi. Chi ha il codice '
+                          'vede la tua cronologia: non condividerlo.',
+                          style: _kItemDesc,
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-                const SizedBox(height: 6),
-                Text(detail, style: _kItemDesc),
+                ),
               ],
             ),
           ),
+        ),
+        if (code == null) ...[
+          _SyncAction(
+            icon: Icons.sync,
+            label: 'Attiva su questo dispositivo',
+            onTap: () {
+              notifier.createCode();
+              notifier.syncNow();
+            },
+          ),
+          _SyncAction(
+            icon: Icons.dialpad,
+            label: 'Ho già un codice',
+            onTap: insertCode,
+          ),
+        ] else ...[
+          _SyncAction(
+            icon: Icons.sync,
+            label: sync.running ? 'Sincronizzo…' : 'Sincronizza ora',
+            onTap: notifier.syncNow,
+          ),
+          _SyncAction(
+            icon: Icons.cloud_off_outlined,
+            label: 'Disattiva su questo dispositivo',
+            onTap: turnOff,
+          ),
         ],
+      ],
+    );
+  }
+}
+
+class _SyncAction extends StatelessWidget {
+  const _SyncAction({required this.icon, required this.label, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return TvFocusable(
+      borderRadius: 14,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Icon(icon, color: AppColors.textSecondary),
+            const SizedBox(width: 12),
+            Expanded(child: Text(label, style: _kItemTitle)),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// Chiede il codice di un altro dispositivo; torna null se si annulla.
+class _SyncCodeDialog extends StatefulWidget {
+  const _SyncCodeDialog();
+
+  @override
+  State<_SyncCodeDialog> createState() => _SyncCodeDialogState();
+}
+
+class _SyncCodeDialogState extends State<_SyncCodeDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _confirm() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.pop(context, _controller.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Codice di sincronizzazione',
+          style: TextStyle(color: AppColors.textPrimary)),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Lo trovi in Impostazioni → Sincronizzazione sul dispositivo dove '
+              'è già attiva. I preferiti e la cronologia dei due si uniscono.',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            TvTextFormField(
+              controller: _controller,
+              autofocusNavigation: true,
+              decoration: const InputDecoration(
+                labelText: 'Codice',
+                hintText: 'ABCD-EFGH-JKLM',
+              ),
+              textInputAction: TextInputAction.done,
+              inputFormatters: [
+                TextInputFormatter.withFunction((before, after) {
+                  final text = syncCodeAsTyped(
+                    after.text,
+                    deleting: after.text.length < before.text.length,
+                  );
+                  return TextEditingValue(
+                    text: text,
+                    selection: TextSelection.collapsed(offset: text.length),
+                  );
+                }),
+              ],
+              validator: (v) =>
+                  normalizeSyncCode(v ?? '') == null ? 'Servono 12 caratteri' : null,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        AppDialogButton(label: 'Annulla', onTap: () => Navigator.pop(context)),
+        AppDialogButton(label: 'Collega', bold: true, onTap: _confirm),
+      ],
     );
   }
 }

@@ -24,13 +24,13 @@ Future<bool> showAppConfirmDialog(
       title: Text(title, style: const TextStyle(color: AppColors.textPrimary)),
       content: Text(message, style: const TextStyle(color: AppColors.textSecondary)),
       actions: [
-        _DialogButton(
+        AppDialogButton(
           // First focus lands on the safe choice for D-pad users.
           autofocus: true,
           label: cancelLabel,
           onTap: () => Navigator.pop(context, false),
         ),
-        _DialogButton(
+        AppDialogButton(
           label: confirmLabel,
           bold: true,
           onTap: () => Navigator.pop(context, true),
@@ -41,8 +41,10 @@ Future<bool> showAppConfirmDialog(
   return ok == true;
 }
 
-class _DialogButton extends StatelessWidget {
-  const _DialogButton({
+/// Pulsante di un dialogo, raggiungibile e **visibile** col telecomando.
+class AppDialogButton extends StatelessWidget {
+  const AppDialogButton({
+    super.key,
     required this.label,
     required this.onTap,
     this.autofocus = false,

@@ -24,6 +24,10 @@ class SyncTombstones {
     StorageService.tombstonesBox.delete(_key(section, key));
   }
 
+  /// When this key was deleted here, null if it wasn't.
+  static int? at(String section, String key) =>
+      StorageService.tombstonesBox.get(_key(section, key));
+
   /// Deleted keys of one section with their timestamps.
   static Map<String, int> all(String section) {
     final prefix = '$section:';

@@ -9,10 +9,9 @@ import 'favorites_providers.dart';
 import 'watch_progress_providers.dart';
 
 /// Address of the sync backend: our own Cloudflare Worker (source and deploy
-/// steps in `sync_worker/`). Not a secret — the data is protected by the sync
+/// steps in `sync_worker/`). Not a secret — the data is encrypted with the sync
 /// code, which never leaves the devices — so it ships in the app and a new
-/// device only needs the code. Settings can still override it (diagnostics, or
-/// pointing a device at a different backend).
+/// device only needs the code.
 const kDefaultSyncEndpoint = 'https://broken-iptv-sync.bknsync.workers.dev';
 
 /// Never hammer the backend: two triggers closer than this do one round trip.
@@ -41,12 +40,28 @@ bool shouldAutoSync({
   return changed;
 }
 
-/// Com'è finito l'**ultimo tentativo**, ricordato fra un avvio e l'altro.
+/// Ogni quanto, al massimo, tornare sull'app fa rileggere il server.
+const _kResumeInterval = Duration(minutes: 1);
+
+/// Se tornare in primo piano deve far scaricare ciò che hanno fatto gli altri
+/// dispositivi. Pura, come [shouldAutoSync].
 ///
-/// Serve perché "ho un codice in tasca" non vuol dire "sto sincronizzando": il
-/// server può rifiutarlo (l'interruttore dell'utenza è spento) e la rete può
-/// non esserci. Senza memoria, appena riaperta l'app non si saprebbe niente e
-/// la schermata direbbe di nuovo la cosa comoda.
+/// Qui non si guarda se è cambiato qualcosa *in locale*: la novità, se c'è, sta
+/// dall'altra parte. Senza, un'app lasciata aperta sulla TV non vedeva quello
+/// che avevi guardato sul telefono finché non la chiudevi.
+bool shouldSyncOnResume({
+  required bool enabled,
+  required bool running,
+  required bool playing,
+  required Duration? sinceLastSync,
+  Duration minInterval = _kResumeInterval,
+}) {
+  if (!enabled || running || playing) return false;
+  return sinceLastSync == null || sinceLastSync >= minInterval;
+}
+
+/// Com'è finito l'**ultimo tentativo**, ricordato fra un avvio e l'altro:
+/// avere un codice in tasca non vuol dire che la sincronizzazione funzioni.
 enum SyncOutcome {
   /// Nessun tentativo di cui si sappia qualcosa.
   mai,
@@ -54,11 +69,7 @@ enum SyncOutcome {
   /// Giro completo riuscito.
   ok,
 
-  /// Il server ha detto di no (403): codice non in elenco o sincronizzazione
-  /// spenta per quell'utenza.
-  rifiutata,
-
-  /// Tentativo fallito per altro (rete, server irraggiungibile).
+  /// Tentativo fallito (rete, servizio irraggiungibile).
   fallita,
 }
 
@@ -66,9 +77,6 @@ enum SyncOutcome {
 enum SyncTruth {
   /// Nessuno l'ha accesa su questo dispositivo.
   spenta,
-
-  /// L'ha spenta chi gestisce l'app: il server rifiuta il codice.
-  spentaDalPannello,
 
   /// C'è il codice ma un giro completo non è mai riuscito.
   maiRiuscita,
@@ -80,23 +88,13 @@ enum SyncTruth {
   attiva,
 }
 
-/// La regola, pura e testata.
-///
-/// ⚠️ Nasce da una segnalazione dell'utente: «Sincronizzazione dice attiva
-/// anche quando non è effettivamente attiva». Diceva **Attiva** perché il
-/// dispositivo aveva un codice salvato — cioè l'unica cosa che non dipende da
-/// nessuno — mentre il server poteva benissimo rispondere 403 a ogni giro.
-/// Adesso "attiva" vuol dire una cosa sola: **l'ultimo giro completo è andato
-/// a buon fine**.
+/// La regola, pura e testata: "attiva" vuol dire che **l'ultimo giro completo è
+/// andato a buon fine**, non che c'è un codice salvato.
 SyncTruth syncTruth({
   required bool hasCode,
   required SyncOutcome outcome,
   required DateTime? lastSyncAt,
 }) {
-  // Il rifiuto vale anche senza codice: quando il server dice di no il codice
-  // viene buttato via (è il pannello a comandare), e il motivo va comunque
-  // detto, se no sembra che non l'abbia mai accesa nessuno.
-  if (outcome == SyncOutcome.rifiutata) return SyncTruth.spentaDalPannello;
   if (!hasCode) return SyncTruth.spenta;
   if (lastSyncAt == null) return SyncTruth.maiRiuscita;
   if (outcome == SyncOutcome.fallita) return SyncTruth.nonRiuscita;
@@ -136,6 +134,7 @@ class SyncState {
     String? endpoint,
     bool? running,
     DateTime? lastSyncAt,
+    bool clearLastSync = false,
     String? error,
     bool clearError = false,
     SyncOutcome? outcome,
@@ -144,7 +143,7 @@ class SyncState {
       code: clearCode ? null : (code ?? this.code),
       endpoint: endpoint ?? this.endpoint,
       running: running ?? this.running,
-      lastSyncAt: lastSyncAt ?? this.lastSyncAt,
+      lastSyncAt: clearLastSync ? null : (lastSyncAt ?? this.lastSyncAt),
       error: clearError ? null : (error ?? this.error),
       outcome: outcome ?? this.outcome,
     );
@@ -168,7 +167,19 @@ class SyncNotifier extends Notifier<SyncState> {
   static const _fingerprintKey = 'sync_last_fingerprint';
   static const _outcomeKey = 'sync_last_outcome';
 
-  DateTime? _lastAttempt;
+  /// Presente quando il codice è nato (o è già passato) sul formato cifrato:
+  /// allora il vecchio non si interroga più, perché quell'indirizzo contiene il
+  /// codice in chiaro.
+  static const _encryptedKey = 'sync_encrypted';
+
+  /// Tentativi quando un altro dispositivo scrive nello stesso momento.
+  static const _kMaxAttempts = 4;
+
+  /// L'ultimo invio automatico e l'ultimo giro completo. Separati apposta: se
+  /// rientrare nell'app contasse come invio, un preferito aggiunto subito dopo
+  /// non partirebbe più uscendo.
+  DateTime? _lastAutoPush;
+  DateTime? _lastRound;
 
   @override
   SyncState build() {
@@ -203,14 +214,13 @@ class SyncNotifier extends Notifier<SyncState> {
   bool setCode(String raw) {
     final code = normalizeSyncCode(raw);
     if (code == null) return false;
+    _forget();
     StorageService.prefsBox.put(_codeKey, code);
-    // Another account's data: nothing we pushed before applies to it.
-    StorageService.prefsBox.delete(_fingerprintKey);
-    // E nemmeno l'esito di prima: è un codice nuovo, non si sa ancora niente.
-    _rememberOutcome(SyncOutcome.mai);
+    StorageService.prefsBox.put(_encryptedKey, true);
     state = state.copyWith(
       code: code,
       clearError: true,
+      clearLastSync: true,
       outcome: SyncOutcome.mai,
     );
     return true;
@@ -223,43 +233,91 @@ class SyncNotifier extends Notifier<SyncState> {
     return code;
   }
 
-  void setEndpoint(String url) {
-    final trimmed = url.trim();
-    StorageService.prefsBox.put(_endpointKey, trimmed);
-    state = state.copyWith(endpoint: trimmed, clearError: true);
-  }
-
   /// Stops syncing on this device. Local favourites/progress stay untouched,
   /// and the blob stays on the server for the other devices.
-  ///
-  /// [refused] quando a spegnerla è stato il server: l'esito va ricordato,
-  /// altrimenti la schermata direbbe "nessuno l'ha accesa" a chi invece l'ha
-  /// vista spegnere da sotto i piedi.
-  void disable({bool refused = false}) {
-    StorageService.prefsBox.delete(_codeKey);
-    StorageService.prefsBox.delete(_fingerprintKey);
-    final outcome = refused ? SyncOutcome.rifiutata : SyncOutcome.mai;
-    _rememberOutcome(outcome);
-    state = state.copyWith(clearCode: true, clearError: true, outcome: outcome);
+  void disable() {
+    _forget();
+    state = state.copyWith(
+      clearCode: true,
+      clearError: true,
+      clearLastSync: true,
+      outcome: SyncOutcome.mai,
+    );
   }
 
-  /// Full round trip. Used by "Sincronizza ora" and once at startup, where it
-  /// also reconciles anything an earlier crash left unpushed.
+  /// Un codice nuovo non eredita niente da quello di prima: né cosa era già
+  /// stato inviato, né com'era andata.
+  void _forget() {
+    final prefs = StorageService.prefsBox;
+    prefs.delete(_codeKey);
+    prefs.delete(_fingerprintKey);
+    prefs.delete(_lastAtKey);
+    prefs.delete(_outcomeKey);
+    prefs.delete(_encryptedKey);
+    _lastAutoPush = null;
+    _lastRound = null;
+  }
+
+  /// Full round trip: read, merge, write back whichever side changed.
   Future<void> syncNow() async {
     final code = state.code;
     final endpoint = state.endpoint.trim();
     if (code == null || endpoint.isEmpty || state.running) return;
 
-    _lastAttempt = DateTime.now();
+    _lastRound = DateTime.now();
     state = state.copyWith(running: true, clearError: true);
     try {
-      final repo = ref.read(syncRepositoryProvider);
-      final service = ref.read(syncServiceProvider);
+      final fingerprint = await _roundTrip(endpoint, code);
+      if (!ref.mounted) return;
+      if (fingerprint == null) {
+        state = state.copyWith(running: false);
+        return;
+      }
+      final now = DateTime.now();
+      StorageService.prefsBox.put(_lastAtKey, now.millisecondsSinceEpoch);
+      StorageService.prefsBox.put(_fingerprintKey, fingerprint);
+      StorageService.prefsBox.put(_encryptedKey, true);
+      _rememberOutcome(SyncOutcome.ok);
+      state = state.copyWith(
+        running: false,
+        lastSyncAt: now,
+        clearError: true,
+        outcome: SyncOutcome.ok,
+      );
+    } catch (_) {
+      if (!ref.mounted) return;
+      if (state.code != code) {
+        state = state.copyWith(running: false);
+        return;
+      }
+      _rememberOutcome(SyncOutcome.fallita);
+      state = state.copyWith(
+        running: false,
+        outcome: SyncOutcome.fallita,
+        error: 'Sincronizzazione non riuscita. Riprova fra poco.',
+      );
+    }
+  }
 
-      final local = repo.readLocal();
-      final remoteJson = await service.fetch(endpoint: endpoint, code: code);
+  /// Ritorna l'impronta di ciò che ora sta sul server, o null se nel frattempo
+  /// il codice è cambiato (o la sincronizzazione è stata spenta).
+  Future<String?> _roundTrip(String endpoint, String code) async {
+    final repo = ref.read(syncRepositoryProvider);
+    final service = ref.read(syncServiceProvider);
+    bool stale() => !ref.mounted || state.code != code;
+
+    for (var attempt = 1;; attempt++) {
+      final snapshot = await service.fetch(endpoint: endpoint, code: code);
+      var remoteJson = snapshot?.blob;
+      if (snapshot == null && StorageService.prefsBox.get(_encryptedKey) != true) {
+        remoteJson = await service.fetchLegacy(endpoint: endpoint, code: code);
+      }
+      if (stale()) return null;
       final remote = remoteJson == null ? SyncBlob.empty : SyncBlob.fromJson(remoteJson);
 
+      // Letto DOPO la rete: nei secondi di attesa puoi aver visto o aggiunto
+      // qualcosa, e fondere una copia vecchia lo cancellerebbe.
+      final local = repo.readLocal();
       final merged = mergeSyncBlobs(
         local,
         remote,
@@ -269,54 +327,55 @@ class SyncNotifier extends Notifier<SyncState> {
 
       if (mergedFp != syncFingerprint(local)) {
         await repo.applyMerged(merged);
+        if (stale()) return null;
         ref.invalidate(favoritesProvider);
         ref.invalidate(watchProgressProvider);
       }
-      if (mergedFp != syncFingerprint(remote)) {
-        await service.push(endpoint: endpoint, code: code, blob: merged.toJson());
+      if (snapshot != null && mergedFp == syncFingerprint(remote)) return mergedFp;
+      try {
+        await service.push(
+          endpoint: endpoint,
+          code: code,
+          blob: merged.toJson(),
+          etag: snapshot?.etag,
+        );
+        return stale() ? null : mergedFp;
+      } on SyncConflictException {
+        if (stale()) return null;
+        if (attempt >= _kMaxAttempts) rethrow;
       }
-
-      final now = DateTime.now();
-      StorageService.prefsBox.put(_lastAtKey, now.millisecondsSinceEpoch);
-      StorageService.prefsBox.put(_fingerprintKey, mergedFp);
-      _rememberOutcome(SyncOutcome.ok);
-      state = state.copyWith(
-        running: false,
-        lastSyncAt: now,
-        clearError: true,
-        outcome: SyncOutcome.ok,
-      );
-    } on SyncNotAllowedException catch (e) {
-      // Il server dice di no: non è un guasto, è l'interruttore dell'utenza.
-      // Il codice si butta via — il pannello comanda anche al contrario (§7),
-      // e tenerselo vorrebbe dire ripresentarsi a ogni avvio per farsi dire di
-      // no un'altra volta, mentre la schermata continua a dire "Attiva".
-      // Se il proprietario la riaccende, il dispositivo ri-adotta il codice al
-      // primo invio che riceve, senza che nessuno digiti niente.
-      disable(refused: true);
-      state = state.copyWith(running: false, error: e.message);
-    } catch (_) {
-      _rememberOutcome(SyncOutcome.fallita);
-      state = state.copyWith(
-        running: false,
-        outcome: SyncOutcome.fallita,
-        error: 'Sincronizzazione non riuscita. Controlla codice e indirizzo.',
-      );
     }
   }
 
-  /// The automatic trigger (app going to background, window closing). Skips
-  /// the network entirely when nothing changed since the last push — which is
-  /// the common case, and keeps the free tier's write budget for real edits.
+  /// The automatic trigger (app going to background, window closing, player
+  /// closed). Skips the network entirely when nothing changed since the last
+  /// push — which is the common case, and keeps the free tier's write budget
+  /// for real edits.
   Future<void> syncIfChanged() async {
+    if (!state.enabled) return;
     final local = ref.read(syncRepositoryProvider).readLocal();
-    final last = _lastAttempt;
+    final last = _lastAutoPush;
     if (!shouldAutoSync(
       enabled: state.enabled,
       running: state.running,
       playing: PlaybackActivity.active,
       sinceLastAttempt: last == null ? null : DateTime.now().difference(last),
       changed: syncFingerprint(local) != _pushedFingerprint,
+    )) {
+      return;
+    }
+    _lastAutoPush = DateTime.now();
+    await syncNow();
+  }
+
+  /// L'app è tornata in primo piano: vedi [shouldSyncOnResume].
+  Future<void> syncOnResume() async {
+    final last = _lastRound;
+    if (!shouldSyncOnResume(
+      enabled: state.enabled,
+      running: state.running,
+      playing: PlaybackActivity.active,
+      sinceLastSync: last == null ? null : DateTime.now().difference(last),
     )) {
       return;
     }

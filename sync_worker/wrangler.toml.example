@@ -8,3 +8,13 @@ compatibility_date = "2026-01-01"
 binding = "DB"
 database_name = "broken-iptv-sync"
 database_id = "PASTE_DATABASE_ID_HERE"
+
+# Freno per indirizzo IP: 60 richieste al minuto bastano a una casa intera.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }
+
+# Una volta a settimana cancella i blob abbandonati da un anno.
+[triggers]
+crons = ["17 4 * * 1"]

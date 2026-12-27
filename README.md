@@ -17,7 +17,8 @@ Pannelli Xtream Codes e playlist M3U + XMLTV, con EPG, VOD e serie.
 
 > [!IMPORTANT]
 > Broken IPTV è un **player generico**: non include né distribuisce contenuti, canali o playlist.
-> Le credenziali del proprio abbonamento si inseriscono all'avvio e restano solo sul dispositivo.
+> Le credenziali del proprio abbonamento si inseriscono all'avvio e restano sul dispositivo. Se si attiva la
+> [sincronizzazione](#-sincronizzazione), preferiti e cronologia partono già cifrati: il server non può leggerli.
 
 ## Download
 
@@ -45,6 +46,12 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 - **Preferiti** per ogni tipo di contenuto
 - Gruppo **Adulti** collassabile: nascosto di default ed escluso dalle viste aggregate
 - Tema scuro «liquid glass», schermo intero, **multi-playlist**
+
+### 🔄 Sincronizzazione
+- **Preferiti** e **Continua a guardare** uguali su telefono, TV e PC, senza account e senza limite di dispositivi
+- Si attiva da **Impostazioni → Sincronizzazione**: il primo dispositivo crea un codice, sugli altri lo si inserisce
+- Dati cifrati sul dispositivo (AES-GCM) con una chiave ricavata dal codice, che non viene mai inviato
+- Backend su Cloudflare Workers, in [`sync_worker/`](sync_worker/)
 
 ### ⚙️ Player
 - Motore `media_kit` (libmpv): sottotitoli, scelta della lingua audio, rapporto d'aspetto, velocità e salti configurabili

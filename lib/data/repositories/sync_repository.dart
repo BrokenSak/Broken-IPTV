@@ -44,8 +44,11 @@ class SyncRepository {
     return out;
   }
 
-  /// Applies the merge result to the boxes. Only touches what actually
-  /// changed, so untouched entries keep their identity in Hive.
+  /// Applies the merge result to the boxes.
+  ///
+  /// ⚠️ An entry changed here while the merge was being written is left alone:
+  /// it is newer than what was merged, and the next sync carries it. Otherwise
+  /// a sync started just before pressing play could rewind the resume point.
   Future<void> applyMerged(SyncBlob merged) async {
     await _applySection(
       StorageService.favoritesBox,
@@ -66,6 +69,14 @@ class SyncRepository {
   ) async {
     final liveTombstones = <String>{};
     for (final e in section.entries) {
+      final row = box.get(e.key);
+      final localAt = row != null
+          ? (row['updatedAt'] as num?)?.toInt() ?? 0
+          : SyncTombstones.at(tombstoneSection, e.key) ?? 0;
+      if (localAt > e.value.updatedAt) {
+        if (row == null) liveTombstones.add(e.key);
+        continue;
+      }
       if (e.value.deleted) {
         liveTombstones.add(e.key);
         SyncTombstones.mark(tombstoneSection, e.key, atMs: e.value.updatedAt);

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,19 +5,15 @@ import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui_mode.dart';
 import '../../../data/models/xtream_profile.dart';
+import '../../../data/services/local_cache.dart';
 import '../../../data/services/xtream_api_service.dart';
 import '../../../state/profile_providers.dart';
-import '../../../state/provisioning_providers.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/tv_text_field.dart';
 
-/// Il modulo per scrivere la playlist a mano.
-///
-/// ⚠️ Ci si arriva **solo** dalla schermata di attesa, e solo dopo aver letto
-/// il codice del dispositivo e la frase che spiega che non serve fare niente
-/// (72°/74° giro): l'inserimento a mano è la via di riserva per chi le
-/// credenziali ce le ha già in mano, non la strada principale. Non modifica
-/// niente: scrive **l'unica** playlist del dispositivo, che resta una sola.
+/// Il modulo della playlist: la prima volta la aggiunge, da Impostazioni la
+/// modifica. La playlist del dispositivo è **una sola**, quindi se c'è già i
+/// campi arrivano compilati e salvare la sostituisce.
 class AddProfileScreen extends ConsumerStatefulWidget {
   const AddProfileScreen({super.key});
 
@@ -40,62 +34,30 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
   bool _saving = false;
   late PlaylistKind _kind;
 
-  /// Set only on the first-playlist screen: see [_waitForPlaylist].
-  Timer? _provisionTimer;
-  bool _checking = false;
+  /// La playlist che si sta modificando, null se è la prima.
+  XtreamProfile? _existing;
+
+  /// La password salvata non si rimostra: vuota vuol dire "tieni quella".
+  bool get _canKeepPassword => _existing != null && !_existing!.isM3u;
 
   @override
   void initState() {
     super.initState();
-    _kind = PlaylistKind.xtream;
-    _nameController = TextEditingController();
-    _usernameController = TextEditingController();
+    final selected = ref.read(selectedProfileIdProvider);
+    final profiles = ref.read(profilesProvider);
+    final p = _existing =
+        profiles.where((p) => p.id == selected).firstOrNull ?? profiles.firstOrNull;
+    _kind = p?.kind ?? PlaylistKind.xtream;
+    _nameController = TextEditingController(text: p?.name);
+    _usernameController = TextEditingController(text: p?.username);
     _passwordController = TextEditingController();
-    _hostController = TextEditingController();
-    _m3uController = TextEditingController();
-    _epgController = TextEditingController();
-
-    // First playlist ever: the owner may be filling it in from the panel right
-    // now, while the person holds the phone. Watch for it instead of making
-    // them close and reopen the app.
-    //
-    // Not under `flutter test`: a real HTTP call there leaves Dio's timer
-    // pending under the fake clock and fails suites that only wanted to look
-    // at this screen. What it does is covered without a widget, by driving
-    // `provisioningProvider` over a fake service (provisioning_apply_test).
-    if (ref.read(profilesProvider).isEmpty && !underFlutterTest) {
-      _waitForPlaylist();
-    }
-  }
-
-  /// Polls the service while this screen is open. Ten seconds is short enough
-  /// to feel immediate during a phone call and rare enough to be nothing at
-  /// all for the free plan; the timer dies with the screen.
-  void _waitForPlaylist() {
-    _provisionTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      _checkForPlaylist();
-    });
-    _checkForPlaylist();
-  }
-
-  Future<void> _checkForPlaylist() async {
-    if (_checking || !mounted) return;
-    _checking = true;
-    try {
-      final applied =
-          await ref.read(provisioningProvider.notifier).checkAndApply();
-      if (applied && mounted) {
-        _provisionTimer?.cancel();
-        context.go('/home');
-      }
-    } finally {
-      _checking = false;
-    }
+    _hostController = TextEditingController(text: p?.host);
+    _m3uController = TextEditingController(text: p?.m3uUrl);
+    _epgController = TextEditingController(text: p?.epgUrl);
   }
 
   @override
   void dispose() {
-    _provisionTimer?.cancel();
     _nameController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
@@ -110,9 +72,8 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
     setState(() => _saving = true);
 
     final repo = ref.read(profileRepositoryProvider);
-    // Una sola playlist: se per qualsiasi motivo ce n'è già una, questa la
-    // SOSTITUISCE invece di affiancarsene un'altra.
-    final id = ref.read(profilesProvider).firstOrNull?.id ?? repo.newId();
+    final existing = _existing;
+    final id = existing?.id ?? repo.newId();
 
     final XtreamProfile profile;
     String? password;
@@ -137,6 +98,15 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
       password = _passwordController.text;
     }
 
+    // Prima di salvare: appena il profilo cambia, i cataloghi ripartono.
+    if (existing != null &&
+        (existing.kind != profile.kind ||
+            existing.host != profile.host ||
+            existing.username != profile.username ||
+            existing.m3uUrl != profile.m3uUrl ||
+            existing.epgUrl != profile.epgUrl)) {
+      await clearCatalogCache();
+    }
     await ref.read(profilesProvider.notifier).upsert(profile, password: password);
 
     if (!mounted) return;
@@ -152,7 +122,7 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         leading: tvBackButton(context),
-        title: const Text('Playlist a mano'),
+        title: Text(_existing == null ? 'Aggiungi playlist' : 'Modifica playlist'),
       ),
       body: Form(
         key: _formKey,
@@ -182,6 +152,7 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
             const SizedBox(height: 20),
             TvTextFormField(
               controller: _nameController,
+              autofocusNavigation: true,
               decoration: const InputDecoration(labelText: 'Nome Playlist'),
               textInputAction: TextInputAction.next,
               validator: (v) => (v == null || v.trim().isEmpty) ? 'Obbligatorio' : null,
@@ -202,6 +173,8 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
                       controller: _passwordController,
                       decoration: InputDecoration(
                         labelText: 'Password',
+                        helperText:
+                            _canKeepPassword ? 'Lascia vuoto per non cambiarla' : null,
                         // On TV the reveal toggle sits BESIDE the field (below):
                         // a suffix icon lives inside the field, whose subtree is
                         // skipTraversal, so a D-pad can never reach it. Touch and
@@ -218,7 +191,9 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
                       ),
                       obscureText: _obscurePassword,
                       textInputAction: TextInputAction.next,
-                      validator: (v) => (v == null || v.isEmpty) ? 'Obbligatorio' : null,
+                      validator: (v) => (v == null || v.isEmpty) && !_canKeepPassword
+                          ? 'Obbligatorio'
+                          : null,
                     ),
                   ),
                   // TV: separate focusable button so the remote can reveal the

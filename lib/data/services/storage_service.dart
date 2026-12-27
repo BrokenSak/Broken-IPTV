@@ -57,7 +57,7 @@ class StorageService {
       // pacchetto diverso basterebbe, ma su Windows Hive finisce nella cartella
       // Documenti dell'utente, uguale per tutte e due: senza questo la copia di
       // prova aprirebbe i box di quella vera e ci scriverebbe dentro
-      // (playlist, codice del dispositivo, preferiti).
+      // (playlist, codice di sincronizzazione, preferiti).
       await Hive.initFlutter(kDataSubdirectory);
     }
     profilesBox = await Hive.openBox<Map>(profilesBoxName);

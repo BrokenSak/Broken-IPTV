@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/playback_activity.dart';
+import '../core/under_test.dart';
 import '../data/services/storage_service.dart';
 import '../data/services/xtream_session.dart';
 import 'live_providers.dart';
-import 'provisioning_providers.dart' show underFlutterTest;
 import 'series_providers.dart';
 import 'vod_providers.dart';
 

@@ -33,15 +33,7 @@ class FakeSecureCredentialsService extends SecureCredentialsService {
   }
 }
 
-/// Avvio dell'app su un dispositivo senza playlist.
-///
-/// ⚠️ Dal 72° giro non esiste più un modulo per aggiungerla: la playlist è una
-/// sola e la manda il proprietario dal pannello. Questo test difende ciò che
-/// resta: chi è senza playlist **vede il codice da dettare** e non un pulsante
-/// che non deve più esistere. La consegna vera è in `provisioning_apply_test`,
-/// e l'ingresso nell'app con una playlist in `remote_navigation_test` (che usa
-/// repo finti: far partire la home vera qui significherebbe chiamate di rete
-/// coi timer appesi sotto il finto orologio).
+/// La playlist: la prima volta la si aggiunge, poi si modifica da Impostazioni.
 void main() {
   setUpAll(() async {
     final dir = Directory.systemTemp.createTempSync('broken_iptv_test');
@@ -63,27 +55,22 @@ void main() {
         child: const BrokenIptvApp(),
       );
 
-  testWidgets('senza playlist: si aspetta, e si vede il codice da dettare',
+  testWidgets('senza playlist: un invito ad aggiungerla, nessun codice da dettare',
       (WidgetTester tester) async {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
 
     expect(find.text('Nessuna playlist'), findsOneWidget);
-    // Il codice è mostrato a gruppi di quattro: è quello che la persona legge
-    // al telefono a chi le configura l'app.
-    expect(find.textContaining(RegExp(r'^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$')),
-        findsOneWidget);
-
-    // La via a mano c'è, ma sta sotto il codice (74° giro).
-    expect(find.text('Inseriscila a mano'), findsOneWidget);
+    expect(find.text('Aggiungi playlist'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}')), findsNothing);
   });
 
-  testWidgets('la via a mano salva la playlist e entra nell app',
+  testWidgets('il modulo salva la playlist e entra nell app',
       (WidgetTester tester) async {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Inseriscila a mano'));
+    await tester.tap(find.text('Aggiungi playlist'));
     await tester.pumpAndSettle();
 
     await tester.enterText(
