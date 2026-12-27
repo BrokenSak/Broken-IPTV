@@ -10,6 +10,12 @@ import 'storage_service.dart';
 class SyncTombstones {
   static const favorites = 'fav';
   static const progress = 'prog';
+  static const playlists = 'list';
+  static const settings = 'set';
+
+  /// C'è un codice: solo allora togliere una playlist o un'impostazione vale
+  /// anche per gli altri dispositivi.
+  static bool get syncing => StorageService.prefsBox.get('sync_code') != null;
 
   static String _key(String section, String key) => '$section:$key';
 

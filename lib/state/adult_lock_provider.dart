@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/adult_pin.dart';
 import '../data/services/storage_service.dart';
+import '../data/services/synced_settings.dart';
 
 class AdultLock {
   const AdultLock({required this.hasPin, required this.unlocked});
@@ -18,9 +19,9 @@ class AdultLock {
 ///
 /// ⚠️ Sbloccare vale finché l'app resta davanti: uscendo si richiude
 /// ([lock], chiamato da `app.dart`), se no chi prende il telecomando dopo di
-/// te trova aperto. Non si sincronizza: è di questo dispositivo.
+/// te trova aperto. Il PIN si sincronizza, lo sblocco no.
 class AdultLockNotifier extends Notifier<AdultLock> {
-  static const _key = 'adult_pin';
+  static const _key = SyncedSettings.adultPin;
   final attempts = PinAttempts();
 
   String? get _stored => StorageService.prefsBox.get(_key) as String?;
@@ -52,12 +53,12 @@ class AdultLockNotifier extends Notifier<AdultLock> {
   }
 
   void setPin(String pin) {
-    StorageService.prefsBox.put(_key, hashPin(pin));
+    SyncedSettings.put(_key, hashPin(pin));
     state = const AdultLock(hasPin: true, unlocked: false);
   }
 
   void removePin() {
-    StorageService.prefsBox.delete(_key);
+    SyncedSettings.remove(_key);
     state = const AdultLock(hasPin: false, unlocked: false);
   }
 }

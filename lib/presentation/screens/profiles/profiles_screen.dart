@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/build_channel.dart';
+import '../../../state/profile_providers.dart';
+import '../../../state/sync_providers.dart';
+import '../../common/sync_code_dialog.dart';
 import '../../common/update_banner.dart';
 import '../../common/app_logo.dart';
 import '../../common/tv_focusable.dart';
@@ -62,8 +66,49 @@ class ProfilesScreen extends StatelessWidget {
   }
 }
 
-class _NoPlaylist extends StatelessWidget {
+class _NoPlaylist extends ConsumerStatefulWidget {
   const _NoPlaylist();
+
+  @override
+  ConsumerState<_NoPlaylist> createState() => _NoPlaylistState();
+}
+
+class _NoPlaylistState extends ConsumerState<_NoPlaylist> {
+  bool _joining = false;
+  String? _problem;
+
+  /// La playlist arriva dagli altri dispositivi: scriverla col telecomando è la
+  /// parte peggiore. Se arriva, a Home ci porta app.dart.
+  Future<void> _join() async {
+    final typed = await showDialog<String>(
+      context: context,
+      builder: (_) => const SyncCodeDialog(),
+    );
+    if (typed == null || !mounted) return;
+    final sync = ref.read(syncProvider.notifier);
+    if (!sync.setCode(typed)) return;
+    setState(() {
+      _joining = true;
+      _problem = null;
+    });
+    await sync.syncNow();
+    if (!mounted) return;
+    final failed = ref.read(syncProvider).truth != SyncTruth.attiva;
+    final empty = ref.read(profilesProvider).isEmpty;
+    // ⚠️ Un codice sbagliato di una lettera è un codice valido, solo di nessuno:
+    // tenerlo vorrebbe dire una sincronizzazione "attiva" col vuoto.
+    if (empty) sync.disable();
+    setState(() {
+      _joining = false;
+      _problem = !empty
+          ? null
+          : failed
+              ? 'Non riesco a collegarmi. Controlla la connessione e riprova.'
+              : 'Con questo codice non c\'è nessuna playlist. Controlla di averlo '
+                  'scritto giusto e che l\'app sia aggiornata anche sul dispositivo '
+                  'dove l\'hai letto.';
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -103,6 +148,26 @@ class _NoPlaylist extends StatelessWidget {
                   ),
                 ),
               ),
+              const SizedBox(height: 12),
+              TvFocusable(
+                borderRadius: 14,
+                onTap: _joining ? () {} : _join,
+                child: ExcludeFocus(
+                  child: OutlinedButton.icon(
+                    onPressed: _joining ? null : _join,
+                    icon: const Icon(Icons.dialpad, size: 18),
+                    label: Text(_joining ? 'Mi collego…' : 'Ho un codice di sincronizzazione'),
+                  ),
+                ),
+              ),
+              if (_problem != null) ...[
+                const SizedBox(height: 14),
+                Text(
+                  _problem!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, height: 1.35),
+                ),
+              ],
             ],
           ),
         ),

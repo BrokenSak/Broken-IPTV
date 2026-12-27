@@ -10,6 +10,8 @@ class XtreamProfile {
     this.m3uUrl,
     this.epgUrl,
     this.scope,
+    this.syncKey,
+    this.updatedAt = 0,
   });
 
   final String id;
@@ -31,6 +33,13 @@ class XtreamProfile {
   /// Sotto quale nome si salvano preferiti e progressi (vedi PlaylistScope).
   final String? scope;
 
+  /// Il nome della playlist nella sincronizzazione, uguale su ogni dispositivo
+  /// ([id] invece è locale). Si assegna una volta e resta anche modificandola.
+  final String? syncKey;
+
+  /// Quando è stata aggiunta o modificata; zero prima della 1.19.
+  final int updatedAt;
+
   bool get isM3u => kind == PlaylistKind.m3u;
 
   XtreamProfile copyWith({
@@ -41,6 +50,8 @@ class XtreamProfile {
     String? m3uUrl,
     String? epgUrl,
     String? scope,
+    String? syncKey,
+    int? updatedAt,
   }) {
     return XtreamProfile(
       id: id,
@@ -51,6 +62,8 @@ class XtreamProfile {
       m3uUrl: m3uUrl ?? this.m3uUrl,
       epgUrl: epgUrl ?? this.epgUrl,
       scope: scope ?? this.scope,
+      syncKey: syncKey ?? this.syncKey,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -63,6 +76,8 @@ class XtreamProfile {
         'm3uUrl': m3uUrl,
         'epgUrl': epgUrl,
         'scope': scope,
+        'syncKey': syncKey,
+        'updatedAt': updatedAt,
       };
 
   factory XtreamProfile.fromMap(Map<dynamic, dynamic> map) => XtreamProfile(
@@ -77,5 +92,7 @@ class XtreamProfile {
         m3uUrl: map['m3uUrl'] as String?,
         epgUrl: map['epgUrl'] as String?,
         scope: map['scope'] as String?,
+        syncKey: map['syncKey'] as String?,
+        updatedAt: (map['updatedAt'] as num?)?.toInt() ?? 0,
       );
 }

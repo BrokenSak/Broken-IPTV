@@ -1,6 +1,7 @@
 # Backend (Cloudflare Worker + D1): sincronizzazione e consigli
 
-Tiene allineati **preferiti** e **"Continua a guardare"** tra telefono, TV e PC.
+Tiene allineati **preferiti**, **"Continua a guardare"**, **playlist** (password
+comprese) e **impostazioni** tra telefono, TV e PC.
 Non c'è niente da gestire: nessun pannello, nessun account, nessun codice da
 abilitare. Un dispositivo crea un codice, gli altri lo digitano.
 
@@ -9,7 +10,8 @@ abilitare. Un dispositivo crea un codice, gli altri lo digitano.
 Dal codice l'app ricava, con PBKDF2, un **id** e una **chiave**. Al server
 arrivano solo l'id e un blob già cifrato (AES-GCM): non il codice, non la
 chiave. Serve perché dentro "Continua a guardare" ci sono gli indirizzi dei
-film, e con Xtream Codes l'indirizzo contiene utente e password.
+film, e con Xtream Codes l'indirizzo contiene utente e password. Chi ha il codice
+ha quindi anche la playlist: va trattato come una password.
 
 Chi perde il codice e tutti i dispositivi perde i dati: nessuno può recuperarli.
 

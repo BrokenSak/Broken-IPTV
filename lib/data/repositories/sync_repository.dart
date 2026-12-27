@@ -1,13 +1,35 @@
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../core/stable_hash.dart';
+import '../models/xtream_profile.dart';
+import '../services/playlist_scope.dart';
+import '../services/secure_credentials_service.dart';
 import '../services/storage_service.dart';
 import '../services/sync_merge.dart';
 import '../services/sync_tombstones.dart';
+import '../services/synced_settings.dart';
+
+/// Cosa ha cambiato qui una sincronizzazione, per rileggere solo quello.
+class SyncApplied {
+  bool playlists = false;
+
+  /// È cambiato l'indirizzo o l'utente di una playlist: i cataloghi salvati non
+  /// valgono più.
+  bool catalogs = false;
+  bool settings = false;
+  bool pin = false;
+}
 
 /// The Hive side of the sync: turns the local boxes into a [SyncBlob] and
 /// writes a merged blob back. All the decision-making lives in
 /// `sync_merge.dart` (pure); this file only moves data.
 class SyncRepository {
+  SyncRepository([SecureCredentialsService? credentials])
+      : _credentials = credentials ?? SecureCredentialsService(null);
+
+  final SecureCredentialsService _credentials;
+
   /// Local state as the sync sees it: every stored entry, plus one tombstone
   /// per thing the user deleted here.
   SyncBlob readLocal() => SyncBlob(
@@ -19,7 +41,66 @@ class SyncRepository {
           StorageService.watchProgressBox.toMap(),
           SyncTombstones.all(SyncTombstones.progress),
         ),
+        playlists: _readPlaylists(),
+        settings: _readSettings(),
       );
+
+  /// Le playlist di qui, una per chiave.
+  ///
+  /// ⚠️ La chiave nasce da utente, server **e password**: due dispositivi con lo
+  /// stesso abbonamento si riconoscono, ma se le password non coincidono restano
+  /// due playlist. Meglio un doppione da togliere a mano che la password
+  /// vecchia di un dispositivo copiata sopra a quella giusta degli altri.
+  static String _newKey(XtreamProfile p, String password) {
+    final uri = Uri.tryParse(p.host);
+    final where = p.isM3u ? p.m3uUrl!.trim() : '${uri?.host}:${uri?.port}';
+    return stableHash('${PlaylistScope.of(p)}|$where|$password');
+  }
+
+  Map<String, XtreamProfile> _localPlaylists() {
+    final out = <String, XtreamProfile>{};
+    for (final row in StorageService.profilesBox.values.toList()) {
+      var p = XtreamProfile.fromMap(row);
+      if (p.syncKey == null) {
+        final password = p.isM3u ? '' : _credentials.localPassword(p.id);
+        if (password == null) continue;
+        p = p.copyWith(syncKey: _newKey(p, password), scope: PlaylistScope.of(p));
+        StorageService.profilesBox.put(p.id, p.toMap());
+      }
+      out.putIfAbsent(p.syncKey!, () => p);
+    }
+    return out;
+  }
+
+  Map<String, SyncEntry> _readPlaylists() {
+    final out = <String, SyncEntry>{
+      for (final t in SyncTombstones.all(SyncTombstones.playlists).entries)
+        t.key: SyncEntry.tombstone(t.value),
+    };
+    for (final MapEntry(:key, value: p) in _localPlaylists().entries) {
+      final password = p.isM3u ? null : _credentials.localPassword(p.id);
+      // Senza password altrove non servirebbe: si aspetta di averla.
+      if (!p.isM3u && password == null) continue;
+      out[key] = SyncEntry(updatedAt: p.updatedAt, data: {
+        ...p.toMap()
+          ..remove('id')
+          ..remove('syncKey'),
+        'password': ?password,
+      });
+    }
+    return out;
+  }
+
+  static Map<String, SyncEntry> _readSettings() => {
+        for (final t in SyncTombstones.all(SyncTombstones.settings).entries)
+          t.key: SyncEntry.tombstone(t.value),
+        for (final key in SyncedSettings.keys)
+          if (SyncedSettings.value(key) case final value?)
+            key: SyncEntry(
+              updatedAt: SyncedSettings.updatedAt(key),
+              data: {'value': value, 'updatedAt': SyncedSettings.updatedAt(key)},
+            ),
+      };
 
   static Map<String, SyncEntry> _readSection(
     Map<dynamic, dynamic> box,
@@ -49,7 +130,7 @@ class SyncRepository {
   /// ⚠️ An entry changed here while the merge was being written is left alone:
   /// it is newer than what was merged, and the next sync carries it. Otherwise
   /// a sync started just before pressing play could rewind the resume point.
-  Future<void> applyMerged(SyncBlob merged) async {
+  Future<SyncApplied> applyMerged(SyncBlob merged) async {
     await _applySection(
       StorageService.favoritesBox,
       merged.favorites,
@@ -60,6 +141,84 @@ class SyncRepository {
       merged.progress,
       SyncTombstones.progress,
     );
+    final applied = SyncApplied();
+    await _applyPlaylists(merged.playlists, applied);
+    await _applySettings(merged.settings, applied);
+    return applied;
+  }
+
+  Future<void> _applyPlaylists(Map<String, SyncEntry> section, SyncApplied applied) async {
+    final liveTombstones = <String>{};
+    final now = _readPlaylists();
+    for (final MapEntry(:key, value: entry) in section.entries) {
+      final mine = now[key];
+      if (mine != null && mine.updatedAt > entry.updatedAt) {
+        if (mine.deleted) liveTombstones.add(key);
+        continue;
+      }
+      final local = _localPlaylists()[key];
+      if (entry.deleted) {
+        liveTombstones.add(key);
+        SyncTombstones.mark(SyncTombstones.playlists, key, atMs: entry.updatedAt);
+        if (local == null) continue;
+        await StorageService.profilesBox.delete(local.id);
+        await _credentials.deletePassword(local.id);
+        applied.playlists = true;
+        continue;
+      }
+      SyncTombstones.clear(SyncTombstones.playlists, key);
+      final data = entry.data!;
+      if (mine != null && !mine.deleted && sameSyncEntry(mine, entry)) continue;
+      final id = local?.id ?? const Uuid().v4();
+      final XtreamProfile next;
+      try {
+        next = XtreamProfile.fromMap({...data, 'id': id, 'syncKey': key});
+      } on TypeError {
+        continue;
+      }
+      // La password prima: appena compare la playlist parte la richiesta.
+      final password = data['password'];
+      if (password is String) await _credentials.savePassword(id, password);
+      await StorageService.profilesBox.put(id, next.toMap());
+      applied.playlists = true;
+      applied.catalogs |= local != null &&
+          (local.kind != next.kind ||
+              local.host != next.host ||
+              local.username != next.username ||
+              local.m3uUrl != next.m3uUrl ||
+              local.epgUrl != next.epgUrl);
+    }
+    SyncTombstones.retainOnly(SyncTombstones.playlists, liveTombstones);
+  }
+
+  static Future<void> _applySettings(
+    Map<String, SyncEntry> section,
+    SyncApplied applied,
+  ) async {
+    final liveTombstones = <String>{};
+    final now = _readSettings();
+    for (final MapEntry(:key, value: entry) in section.entries) {
+      final mine = now[key];
+      if (mine != null && mine.updatedAt > entry.updatedAt) {
+        if (mine.deleted) liveTombstones.add(key);
+        continue;
+      }
+      if (entry.deleted) liveTombstones.add(key);
+      if (mine != null && sameSyncEntry(mine, entry)) continue;
+      if (entry.deleted) {
+        await SyncedSettings.remove(key, atMs: entry.updatedAt);
+      } else {
+        final value = entry.data!['value'];
+        if (!SyncedSettings.accepts(key, value)) continue;
+        await SyncedSettings.put(key, value as Object, atMs: entry.updatedAt);
+      }
+      if (key == SyncedSettings.adultPin) {
+        applied.pin = true;
+      } else {
+        applied.settings = true;
+      }
+    }
+    SyncTombstones.retainOnly(SyncTombstones.settings, liveTombstones);
   }
 
   static Future<void> _applySection(

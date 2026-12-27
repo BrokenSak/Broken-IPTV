@@ -9,8 +9,12 @@ import 'core/fullscreen.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'state/adult_lock_provider.dart';
+import 'state/favorites_providers.dart';
+import 'state/player_settings_providers.dart';
+import 'state/profile_providers.dart';
 import 'state/sync_providers.dart';
 import 'state/update_providers.dart';
+import 'state/watch_progress_providers.dart';
 
 class BrokenIptvApp extends ConsumerStatefulWidget {
   const BrokenIptvApp({super.key});
@@ -21,6 +25,11 @@ class BrokenIptvApp extends ConsumerStatefulWidget {
 
 class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
   AppLifecycleListener? _lifecycle;
+
+  /// Un'app lasciata aperta non "rientra" mai: senza questo la TV accesa non
+  /// vedrebbe ciò che fai sul telefono.
+  Timer? _syncPoll;
+  static const _syncPollInterval = Duration(minutes: 2);
 
   /// When the update check last ran, so coming back to the front doesn't
   /// re-fetch on every window focus (desktop reports one per focus change).
@@ -41,10 +50,41 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
       onResume: _onResume,
       onPause: _onPause,
     );
+    _syncPoll = Timer.periodic(_syncPollInterval, (_) {
+      final shown = WidgetsBinding.instance.lifecycleState;
+      if (shown != null && shown != AppLifecycleState.resumed) return;
+      unawaited(ref.read(syncProvider.notifier).syncOnResume());
+    });
+    void changed(Object? _, Object? _) => ref.read(syncProvider.notifier).touched();
+    ref.listenManual(favoritesProvider, changed);
+    ref.listenManual(watchProgressProvider, changed);
+    ref.listenManual(
+        playerSettingsProvider.select(
+            (s) => (s.aspect, s.subtitlesEnabled, s.skipSeconds, s.subtitleLanguage)),
+        changed);
+    ref.listenManual(adultLockProvider.select((l) => l.hasPin), changed);
+    ref.listenManual(profilesProvider, (before, now) {
+      changed(before, now);
+      _followPlaylists(hadAny: before?.isNotEmpty ?? false, hasAny: now.isNotEmpty);
+    });
     // Reconciliation at startup: pulls what the other devices did and pushes
     // anything a crash (or a swipe-kill) left unsent. No-op when sync is off.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(ref.read(syncProvider.notifier).syncNow());
+    });
+  }
+
+  /// La prima playlist è arrivata, o l'ultima è sparita, da un altro
+  /// dispositivo: qui nessuno ha premuto niente che cambiasse schermata.
+  void _followPlaylists({required bool hadAny, required bool hasAny}) {
+    if (hadAny == hasAny) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final at = appRouter.routerDelegate.currentConfiguration.uri.path;
+      if (hasAny && at == '/profiles') appRouter.go('/home');
+      if (!hasAny && !at.startsWith('/profiles') && at != '/device-mode') {
+        appRouter.go('/profiles');
+      }
     });
   }
 
@@ -72,6 +112,7 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
   @override
   void dispose() {
     _lifecycle?.dispose();
+    _syncPoll?.cancel();
     super.dispose();
   }
 

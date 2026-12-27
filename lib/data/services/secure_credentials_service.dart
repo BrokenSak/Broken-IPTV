@@ -69,6 +69,10 @@ class SecureCredentialsService {
     } catch (_) {}
   }
 
+  /// La copia locale, senza aspettare il deposito del sistema.
+  String? localPassword(String profileId) =>
+      _deobfuscate(StorageService.credentialsBox.get(_keyFor(profileId)));
+
   Future<String?> getPassword(String profileId) async {
     final key = _keyFor(profileId);
     // The reliable Hive copy is authoritative.

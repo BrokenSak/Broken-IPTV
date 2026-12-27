@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/playback_activity.dart';
 import '../data/repositories/sync_repository.dart';
+import '../data/services/local_cache.dart';
 import '../data/services/playlist_scope.dart';
 import '../data/services/storage_service.dart';
 import '../data/services/sync_merge.dart';
 import '../data/services/sync_service.dart';
+import '../data/services/sync_tombstones.dart';
+import 'adult_lock_provider.dart';
 import 'favorites_providers.dart';
+import 'player_settings_providers.dart';
+import 'profile_providers.dart';
 import 'watch_progress_providers.dart';
 
 /// Address of the sync backend: our own Cloudflare Worker (source and deploy
@@ -17,6 +24,10 @@ const kDefaultSyncEndpoint = 'https://broken-iptv-sync.bknsync.workers.dev';
 
 /// Never hammer the backend: two triggers closer than this do one round trip.
 const _kMinInterval = Duration(seconds: 30);
+
+/// Quanto si aspetta dopo una modifica prima di mandarla: chi mette tre
+/// preferiti di fila fa un invio solo.
+const _kSettle = Duration(seconds: 10);
 
 /// Whether the automatic trigger should actually do a round trip.
 ///
@@ -45,7 +56,7 @@ bool shouldAutoSync({
 ///
 /// Su Windows ogni cambio di finestra è un rientro, e il piano gratuito conta le
 /// richieste.
-const _kResumeInterval = Duration(minutes: 5);
+const _kResumeInterval = Duration(minutes: 1);
 
 /// Se tornare in primo piano deve far scaricare ciò che hanno fatto gli altri
 /// dispositivi. Pura, come [shouldAutoSync].
@@ -155,9 +166,11 @@ class SyncState {
 }
 
 final syncServiceProvider = Provider<SyncService>((ref) => SyncService());
-final syncRepositoryProvider = Provider<SyncRepository>((ref) => SyncRepository());
+final syncRepositoryProvider = Provider<SyncRepository>(
+    (ref) => SyncRepository(ref.watch(secureCredentialsServiceProvider)));
 
-/// Keeps favourites and "continua a guardare" the same on every device.
+/// Keeps favourites, "continua a guardare", playlists and settings the same on
+/// every device.
 ///
 /// One round trip does the whole job: read the remote blob, merge it with the
 /// local one (pure, see `sync_merge.dart`), write back whichever side changed.
@@ -184,9 +197,11 @@ class SyncNotifier extends Notifier<SyncState> {
   /// non partirebbe più uscendo.
   DateTime? _lastAutoPush;
   DateTime? _lastRound;
+  Timer? _pending;
 
   @override
   SyncState build() {
+    ref.onDispose(() => _pending?.cancel());
     final prefs = StorageService.prefsBox;
     final lastAt = (prefs.get(_lastAtKey) as num?)?.toInt();
     // An empty stored value falls back to the shipped default too: an early
@@ -219,6 +234,10 @@ class SyncNotifier extends Notifier<SyncState> {
     final code = normalizeSyncCode(raw);
     if (code == null) return false;
     _forget();
+    // ⚠️ Una playlist tolta da qui prima di collegarsi non va tolta agli altri:
+    // chi inserisce un codice vuole ricevere, non cancellare.
+    SyncTombstones.retainOnly(SyncTombstones.playlists, const {});
+    SyncTombstones.retainOnly(SyncTombstones.settings, const {});
     StorageService.prefsBox.put(_codeKey, code);
     StorageService.prefsBox.put(_encryptedKey, true);
     state = state.copyWith(
@@ -258,6 +277,8 @@ class SyncNotifier extends Notifier<SyncState> {
     prefs.delete(_lastAtKey);
     prefs.delete(_outcomeKey);
     prefs.delete(_encryptedKey);
+    _pending?.cancel();
+    _pending = null;
     _lastAutoPush = null;
     _lastRound = null;
   }
@@ -332,7 +353,15 @@ class SyncNotifier extends Notifier<SyncState> {
       final mergedFp = syncFingerprint(merged);
 
       if (mergedFp != syncFingerprint(local)) {
-        await repo.applyMerged(merged);
+        final applied = await repo.applyMerged(merged);
+        if (!ref.mounted) return null;
+        // Anche se nel frattempo è stata spenta: ciò che è arrivato è sul disco.
+        if (applied.catalogs) await clearCatalogCache();
+        if (!ref.mounted) return null;
+        if (applied.playlists) ref.invalidate(profilesProvider);
+        if (applied.settings) ref.invalidate(playerSettingsProvider);
+        // Solo se è cambiato: rileggerlo richiude gli Adulti in faccia a chi guarda.
+        if (applied.pin) ref.invalidate(adultLockProvider);
         if (stale()) return null;
         ref.invalidate(favoritesProvider);
         ref.invalidate(watchProgressProvider);
@@ -374,7 +403,22 @@ class SyncNotifier extends Notifier<SyncState> {
     await syncNow();
   }
 
-  /// L'app è tornata in primo piano: vedi [shouldSyncOnResume].
+  /// Qualcosa è cambiato su questo dispositivo: fra poco si manda, senza
+  /// aspettare che l'app vada in secondo piano.
+  void touched() {
+    if (!state.enabled || _pending != null) return;
+    final last = _lastAutoPush;
+    final free = last == null
+        ? Duration.zero
+        : _kMinInterval + const Duration(seconds: 1) - DateTime.now().difference(last);
+    _pending = Timer(free > _kSettle ? free : _kSettle, () {
+      _pending = null;
+      unawaited(syncIfChanged());
+    });
+  }
+
+  /// L'app è tornata in primo piano, o ci sta da un po': vedi
+  /// [shouldSyncOnResume].
   Future<void> syncOnResume() async {
     final last = _lastRound;
     if (!shouldSyncOnResume(

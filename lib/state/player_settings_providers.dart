@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/services/storage_service.dart';
+import '../data/services/synced_settings.dart';
 
 /// Two modes only (user request): keep the original aspect (letterbox where
 /// needed) or stretch to fill the whole screen.
@@ -65,11 +66,11 @@ class PlayerSettings {
 const kSkipOptions = [10, 30, 60];
 
 class PlayerSettingsNotifier extends Notifier<PlayerSettings> {
-  static const _aspectKey = 'default_aspect';
-  static const _subtitlesKey = 'subtitles_enabled';
-  static const _skipKey = 'skip_seconds';
+  static const _aspectKey = SyncedSettings.aspect;
+  static const _subtitlesKey = SyncedSettings.subtitles;
+  static const _skipKey = SyncedSettings.skipSeconds;
   static const _volumeKey = 'player_volume';
-  static const _subtitleLanguageKey = 'subtitle_language';
+  static const _subtitleLanguageKey = SyncedSettings.subtitleLanguage;
 
   @override
   PlayerSettings build() {
@@ -104,24 +105,24 @@ class PlayerSettingsNotifier extends Notifier<PlayerSettings> {
   }
 
   void setSubtitleLanguage(String language) {
-    StorageService.prefsBox.put(_subtitleLanguageKey, language);
+    SyncedSettings.put(_subtitleLanguageKey, language);
     state = state.copyWith(subtitleLanguage: language);
   }
 
   Future<void> setAspect(VideoAspect aspect) async {
-    final flushed = StorageService.prefsBox.put(_aspectKey, aspect.name);
+    final flushed = SyncedSettings.put(_aspectKey, aspect.name);
     state = state.copyWith(aspect: aspect);
     await flushed;
   }
 
   Future<void> setSubtitlesEnabled(bool enabled) async {
-    final flushed = StorageService.prefsBox.put(_subtitlesKey, enabled);
+    final flushed = SyncedSettings.put(_subtitlesKey, enabled);
     state = state.copyWith(subtitlesEnabled: enabled);
     await flushed;
   }
 
   Future<void> setSkipSeconds(int seconds) async {
-    final flushed = StorageService.prefsBox.put(_skipKey, seconds);
+    final flushed = SyncedSettings.put(_skipKey, seconds);
     state = state.copyWith(skipSeconds: seconds);
     await flushed;
   }

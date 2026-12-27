@@ -1,5 +1,5 @@
-// Pure data model + merge rules for the cross-device sync (favourites and
-// "continua a guardare"). No Hive, no HTTP: everything here is a plain
+// Pure data model + merge rules for the cross-device sync (favourites,
+// "continua a guardare", playlists with their password, settings). No Hive, no HTTP: everything here is a plain
 // function so it can be unit-tested, which matters because a merge bug
 // silently loses the user's data on every device at once.
 //
@@ -7,7 +7,13 @@
 //   { "v": 1,
 //     "favorites": { "vod:12": {...,"updatedAt":1},
 //                    "live:3": {"deleted":true,"updatedAt":2} },
-//     "progress":  { "vod:12": {...,"updatedAt":3} } }
+//     "progress":  { "vod:12": {...,"updatedAt":3} },
+//     "playlists": { "<syncKey>": {...,"password":"..","updatedAt":4} },
+//     "settings":  { "skip_seconds": {"value":30,"updatedAt":5} } }
+//
+// ⚠️ 1.18 doesn't know the last two sections and drops them when it writes.
+// That loses nothing: every 1.19 device still has its own copy and puts it back,
+// because an entry that is merely missing is never a removal.
 
 import 'dart:convert';
 import 'dart:math';
@@ -54,27 +60,39 @@ class SyncEntry {
       deleted ? {'deleted': true, 'updatedAt': updatedAt} : data!;
 }
 
-/// The whole synchronised state: the `favorites` and `watch_progress` Hive
-/// boxes, keyed exactly as they are locally.
+/// The whole synchronised state. `favorites` and `progress` are the Hive boxes,
+/// keyed exactly as they are locally.
 class SyncBlob {
-  const SyncBlob({required this.favorites, required this.progress});
+  const SyncBlob({
+    required this.favorites,
+    required this.progress,
+    this.playlists = const {},
+    this.settings = const {},
+  });
 
   final Map<String, SyncEntry> favorites;
   final Map<String, SyncEntry> progress;
+  final Map<String, SyncEntry> playlists;
+  final Map<String, SyncEntry> settings;
 
   static const empty = SyncBlob(favorites: {}, progress: {});
 
-  bool get isEmpty => favorites.isEmpty && progress.isEmpty;
+  bool get isEmpty =>
+      favorites.isEmpty && progress.isEmpty && playlists.isEmpty && settings.isEmpty;
 
   factory SyncBlob.fromJson(Map<dynamic, dynamic> json) => SyncBlob(
         favorites: _sectionFromJson(json['favorites']),
         progress: _sectionFromJson(json['progress']),
+        playlists: _sectionFromJson(json['playlists']),
+        settings: _sectionFromJson(json['settings']),
       );
 
   Map<String, dynamic> toJson() => {
         'v': kSyncSchemaVersion,
         'favorites': {for (final e in favorites.entries) e.key: e.value.toJson()},
         'progress': {for (final e in progress.entries) e.key: e.value.toJson()},
+        'playlists': {for (final e in playlists.entries) e.key: e.value.toJson()},
+        'settings': {for (final e in settings.entries) e.key: e.value.toJson()},
       };
 
   static Map<String, SyncEntry> _sectionFromJson(dynamic raw) {
@@ -115,6 +133,8 @@ SyncBlob mergeSyncBlobs(
   return SyncBlob(
     favorites: _mergeSection(local.favorites, remote.favorites, nowMs, tombstoneTtl),
     progress: _mergeSection(local.progress, remote.progress, nowMs, tombstoneTtl),
+    playlists: _mergeSection(local.playlists, remote.playlists, nowMs, tombstoneTtl),
+    settings: _mergeSection(local.settings, remote.settings, nowMs, tombstoneTtl),
   );
 }
 
@@ -157,6 +177,10 @@ Map<String, SyncEntry> _mergeSection(
 /// entirely when nothing changed — free-tier writes are the scarce resource).
 /// Key order never affects it.
 String syncFingerprint(SyncBlob blob) => stableHash(_canonicalJson(blob.toJson()));
+
+/// Stesso contenuto, qualunque sia l'ordine dei campi.
+bool sameSyncEntry(SyncEntry a, SyncEntry b) =>
+    _canonicalJson(a.toJson()) == _canonicalJson(b.toJson());
 
 /// JSON with map keys sorted, so two equal blobs always produce one string.
 String _canonicalJson(Object? value) {

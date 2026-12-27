@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,8 +26,8 @@ import '../../../state/watch_progress_providers.dart';
 import '../../common/app_dialogs.dart';
 import '../../common/icon_action.dart';
 import '../../common/pin_dialog.dart';
+import '../../common/sync_code_dialog.dart';
 import '../../common/tv_focusable.dart';
-import '../../common/tv_text_field.dart';
 
 // Shared text styles for settings: **bold** titles, *italic* descriptions.
 const _kSectionTitle = TextStyle(
@@ -279,7 +278,9 @@ class _PlaylistSection extends ConsumerWidget {
       final ok = await showAppConfirmDialog(
         context,
         title: 'Eliminare la playlist?',
-        message: '"${p.name}" sparisce da questo dispositivo, password compresa. '
+        message: '"${p.name}" sparisce da '
+            '${ref.read(syncProvider).enabled ? 'tutti i dispositivi sincronizzati' : 'questo dispositivo'}, '
+            'password compresa. '
             'Se la riaggiungi ritrovi preferiti e cronologia.',
         confirmLabel: 'Elimina',
       );
@@ -606,9 +607,9 @@ class _SyncSection extends ConsumerWidget {
     final (String title, String detail) = switch (truth) {
       SyncTruth.spenta => (
           'Non attiva',
-          'Riprendi film e serie dal punto esatto su ogni dispositivo, con gli '
-              'stessi preferiti. Attivala qui, poi inserisci il codice sugli '
-              'altri dispositivi.'
+          'Le stesse playlist, gli stessi preferiti e impostazioni su ogni '
+              'dispositivo, e riprendi film e serie dal punto esatto. Attivala '
+              'qui, poi inserisci il codice sugli altri dispositivi.'
         ),
       SyncTruth.attiva => ('Attiva', 'Ultimo aggiornamento ${_fmtWhen(sync.lastSyncAt!)}.'),
       SyncTruth.maiRiuscita => sync.running
@@ -624,7 +625,7 @@ class _SyncSection extends ConsumerWidget {
     Future<void> insertCode() async {
       final typed = await showDialog<String>(
         context: context,
-        builder: (_) => const _SyncCodeDialog(),
+        builder: (_) => const SyncCodeDialog(),
       );
       if (typed != null && notifier.setCode(typed)) await notifier.syncNow();
     }
@@ -633,7 +634,7 @@ class _SyncSection extends ConsumerWidget {
       final ok = await showAppConfirmDialog(
         context,
         title: 'Disattivare la sincronizzazione?',
-        message: 'Solo su questo dispositivo. Preferiti e cronologia restano, ma '
+        message: 'Solo su questo dispositivo. Playlist, preferiti e cronologia restano, ma '
             'non si aggiornano più con gli altri. Per riattivarla ti servirà il '
             'codice ${formatSyncCode(code!)}.',
         confirmLabel: 'Disattiva',
@@ -676,7 +677,8 @@ class _SyncSection extends ConsumerWidget {
                         const SizedBox(height: 4),
                         const Text(
                           'Inseriscilo sugli altri dispositivi. Chi ha il codice '
-                          'vede la tua cronologia: non condividerlo.',
+                          'ha anche la tua playlist, password compresa: non '
+                          'darlo a nessuno.',
                           style: _kItemDesc,
                         ),
                       ],
@@ -763,80 +765,6 @@ class _ActionRow extends StatelessWidget {
 }
 
 /// Chiede il codice di un altro dispositivo; torna null se si annulla.
-class _SyncCodeDialog extends StatefulWidget {
-  const _SyncCodeDialog();
-
-  @override
-  State<_SyncCodeDialog> createState() => _SyncCodeDialogState();
-}
-
-class _SyncCodeDialogState extends State<_SyncCodeDialog> {
-  final _formKey = GlobalKey<FormState>();
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _confirm() {
-    if (!_formKey.currentState!.validate()) return;
-    Navigator.pop(context, _controller.text);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Codice di sincronizzazione',
-          style: TextStyle(color: AppColors.textPrimary)),
-      content: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Lo trovi in Impostazioni → Sincronizzazione sul dispositivo dove '
-              'è già attiva. I preferiti e la cronologia dei due si uniscono.',
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 16),
-            TvTextFormField(
-              controller: _controller,
-              autofocusNavigation: true,
-              decoration: const InputDecoration(
-                labelText: 'Codice',
-                hintText: 'ABCD-EFGH-JKLM',
-              ),
-              textInputAction: TextInputAction.done,
-              inputFormatters: [
-                TextInputFormatter.withFunction((before, after) {
-                  final text = syncCodeAsTyped(
-                    after.text,
-                    deleting: after.text.length < before.text.length,
-                  );
-                  return TextEditingValue(
-                    text: text,
-                    selection: TextSelection.collapsed(offset: text.length),
-                  );
-                }),
-              ],
-              validator: (v) =>
-                  normalizeSyncCode(v ?? '') == null ? 'Servono 12 caratteri' : null,
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        AppDialogButton(label: 'Annulla', onTap: () => Navigator.pop(context)),
-        AppDialogButton(label: 'Collega', bold: true, onTap: _confirm),
-      ],
-    );
-  }
-}
-
 class _SpeedTestTile extends ConsumerStatefulWidget {
   const _SpeedTestTile();
 
