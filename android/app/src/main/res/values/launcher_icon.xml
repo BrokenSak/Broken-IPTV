@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- L'icona della voce nel launcher. Su TV è un'altra: vedi
+         values-television/launcher_icon.xml e la nota nel manifest. -->
+    <item name="launcher_icon" type="drawable">@mipmap/ic_launcher</item>
+</resources>

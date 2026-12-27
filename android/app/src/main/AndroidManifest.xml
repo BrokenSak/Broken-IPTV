@@ -46,12 +46,20 @@
              which is why the playlist didn't load on the phone. -->
         <!-- No screenOrientation lock: the app rotates freely; only the video
              player pins landscape (from Dart, see PlayerScreen). -->
+        <!-- launcher_icon: la Fire TV ignora il banner delle app installate a
+             mano e mette nella tessera l'icona di QUESTA activity, stringendola
+             fra due barre grigie se è quadrata. Perciò l'icona cambia col
+             dispositivo (values-television/launcher_icon.xml): su TV è il banner
+             16:9, altrove resta quella di sempre. L'icona dell'<application> resta
+             quadrata: la usano gli elenchi di Impostazioni.
+             ⚠️ Fire OS ricorda la tessera vecchia: per vedere un cambiamento va
+             disinstallata e reinstallata. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/launcher_icon"
             android:banner="@drawable/tv_banner"
             android:logo="@drawable/tv_banner"
             android:theme="@style/LaunchTheme"
