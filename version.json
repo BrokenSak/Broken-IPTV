@@ -1,7 +1,9 @@
 {
-  "build": 55,
-  "version": "1.17.0",
-  "notes": "Se aggiornando la lista qualcosa va storto, l'app non resta piu' bloccata sulla schermata di aggiornamento: dopo un po' compare \"Lascia perdere\", e un catalogo che non risponde adesso lo dice invece di restare a girare all'infinito. Ogni dispositivo ha un codice suo — prima EXE e telefono potevano mostrare lo stesso — e se capita, in Impostazioni c'e' \"Cambia il codice del dispositivo\". Su Windows a schermo intero la freccia del mouse si vede appena la muovi e sparisce solo dopo qualche secondo che sta ferma.",
+  "build": 57,
+  "version": "1.18.0",
+  "notes": "La Home ora ti propone film e serie di tendenza, nuovi e più votati, scelti tra quelli della tua playlist. Puoi usare più playlist, mettere un PIN agli Adulti, scegliere i sottotitoli, segnare come visto e ordinare i cataloghi. La sincronizzazione è cifrata: aggiorna tutti i tuoi dispositivi, perché quelli vecchi e quelli nuovi non si scambiano preferiti e progressi. Su Windows c'è anche la versione portatile.",
   "apk": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.apk",
-  "exe": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.exe"
+  "exe": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.exe",
+  "apkSha256": "163d065dfe1fb795fa79c3651e63f064fa16a32d5b6436015277e7491fabbaca",
+  "exeSha256": "fee9d21c76e7c9e843a6e11495645b7e44e65519e63559edcf1db300c1531fb7"
 }
