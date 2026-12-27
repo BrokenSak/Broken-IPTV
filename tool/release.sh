@@ -44,6 +44,7 @@ AAPT="$SDK/build-tools/35.0.0/aapt2.exe"
 ISCC="/c/Users/aless/AppData/Local/Programs/Inno Setup 6/ISCC.exe"
 
 export ANDROID_HOME="$SDK"
+export JAVA_HOME="${JAVA_HOME:-/c/Android/jdk-21.0.13.1+2}"
 export PATH="/c/src/flutter/bin:$SDK/platform-tools:$PATH"
 
 VERSION_URL="https://raw.githubusercontent.com/BrokenSak/Broken-IPTV/main/version.json"
