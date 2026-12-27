@@ -153,7 +153,8 @@ comando_promuovi() {
   local note="$1"
   local tmp
   tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
+  # Il valore va messo adesso: all'uscita la variabile locale non c'è più.
+  trap "rm -rf '$tmp'" EXIT
 
   # Si promuove la GEMELLA STABILE caricata insieme alla copia di prova: stesso
   # commit, stesso momento, nessuna ricompilazione. Quello che hai installato tu
