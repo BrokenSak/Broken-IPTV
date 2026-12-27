@@ -44,7 +44,10 @@ void main() {
       child: MaterialApp.router(
         routerConfig: GoRouter(initialLocation: '/settings', routes: [
           GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
-          GoRoute(path: '/profiles/add', builder: (_, _) => const AddProfileScreen()),
+          GoRoute(
+              path: '/profiles/add',
+              builder: (_, state) =>
+                  AddProfileScreen(profileId: state.uri.queryParameters['id'])),
           GoRoute(path: '/home', builder: (_, _) => const Text('CASA')),
         ]),
       ),
@@ -54,7 +57,7 @@ void main() {
     expect(find.textContaining('vecchio.tv'), findsNothing,
         reason: 'l\'indirizzo non si mostra in Impostazioni');
 
-    await tester.tap(find.text('Modifica la playlist'));
+    await tester.tap(find.byIcon(Icons.edit_outlined));
     await tester.pumpAndSettle();
     expect(find.text('http://vecchio.tv:8080'), findsOneWidget);
     expect(find.text('segreta'), findsNothing);

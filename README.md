@@ -51,8 +51,10 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 ### 🔍 Esperienza
 - **Ricerca globale** su canali, film e serie, con anteprime
 - **Preferiti** per ogni tipo di contenuto
-- Gruppo **Adulti** collassabile: nascosto di default ed escluso dalle viste aggregate
-- Tema scuro «liquid glass», schermo intero, **multi-playlist**
+- Gruppo **Adulti** escluso da ricerca e viste aggregate, con **PIN** facoltativo
+- Film e serie **ordinabili** per nome, voto o data; **segna come visto** a mano, anche una stagione intera
+- Tema scuro «liquid glass», schermo intero
+- **Più playlist**, ciascuna con i suoi preferiti e la sua cronologia
 
 ### 🔄 Sincronizzazione
 - **Preferiti** e **Continua a guardare** uguali su telefono, TV e PC, senza account e senza limite di dispositivi
@@ -61,7 +63,7 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 - Backend su Cloudflare Workers, in [`sync_worker/`](sync_worker/)
 
 ### ⚙️ Player
-- Motore `media_kit` (libmpv): sottotitoli, scelta della lingua audio, rapporto d'aspetto, velocità e salti configurabili
+- Motore `media_kit` (libmpv): scelta della lingua di audio e sottotitoli, rapporto d'aspetto, velocità e salti configurabili
 - Auto-riconnessione e fallback automatico `.ts`/`.m3u8`
 - Pannello account (scadenza, connessioni, server) e speed test integrato
 

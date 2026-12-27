@@ -11,6 +11,7 @@ import '../../../data/models/favorite_item.dart';
 import '../../../state/adult_gate.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart';
+import '../../../state/search_providers.dart';
 import '../../../state/profile_providers.dart';
 import '../../common/catalog_scaffold.dart';
 import '../../common/error_retry.dart';
@@ -73,33 +74,34 @@ class _LiveTvScreenState extends ConsumerState<LiveTvScreen> {
         .watch(favoritesProvider)
         .where((f) => f.type == FavoriteType.live && gate.ammette(f.id))
         .length;
+    final selected = visibleCategory(
+        ref, _selectedCategoryId, categories.value ?? const [], fallback: kFavoritesCategoryId);
     return CatalogScaffold(
       title: 'TV',
       onSearch: (q) => setState(() => _query = q),
       categoria: categoriaScelta(
-        id: _selectedCategoryId ?? kFavoritesCategoryId,
+        id: selected,
         categorie: categories.value ?? const [],
         conteggi: ref.watch(liveCategoryCountsProvider).value ?? const {},
         preferiti: nPreferiti,
       ),
       body: categories.when(
         data: (cats) {
-          _selectedCategoryId ??= kFavoritesCategoryId;
           final counts = ref.watch(liveCategoryCountsProvider).value ?? const {};
           return Row(
             children: [
               CategorySidebar(
                 categories: cats,
-                selectedId: _selectedCategoryId!,
+                selectedId: selected,
                 counts: counts,
                 favoritesCount: nPreferiti,
                 onSelect: (id) => setState(() => _selectedCategoryId = id),
               ),
               const VerticalDivider(width: 1),
               Expanded(
-                child: _selectedCategoryId == kFavoritesCategoryId
+                child: selected == kFavoritesCategoryId
                     ? const _LiveFavorites()
-                    : _ChannelGrid(categoryId: _selectedCategoryId!),
+                    : _ChannelGrid(categoryId: selected),
               ),
             ],
           );
@@ -175,10 +177,11 @@ class _SearchResults extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final all = ref.watch(allChannelsProvider);
+    final hidden = ref.watch(hiddenLiveCategoriesProvider);
     return all.when(
       data: (channels) {
         final q = query.toLowerCase();
-        final filtered = channels.where((c) => c.name.toLowerCase().contains(q)).toList();
+        final filtered = channels.where((c) => !hidden.contains(c.categoryId) && c.name.toLowerCase().contains(q)).toList();
         if (filtered.isEmpty) return const Center(child: Text('Nessun canale trovato.'));
         return _channelGridView(
           itemCount: filtered.length,

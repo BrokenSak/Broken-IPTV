@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/channel.dart';
 import '../../../state/live_providers.dart';
+import '../../../state/search_providers.dart';
 import '../../common/glass_dropdown.dart';
 import '../../common/tv_focusable.dart';
 
@@ -107,6 +108,7 @@ class _ChannelListOverlayState extends ConsumerState<ChannelListOverlay> {
     // some panels ignore category_id and return an empty per-category list (see
     // the note in live_tv's _ChannelGrid), which left the overlay blank.
     final channelsAsync = ref.watch(allChannelsProvider);
+    final hidden = ref.watch(hiddenLiveCategoriesProvider);
 
     return Positioned.fill(
       child: Stack(
@@ -152,7 +154,8 @@ class _ChannelListOverlayState extends ConsumerState<ChannelListOverlay> {
                                 label: 'Tutti i canali',
                               ),
                               for (final c in cats)
-                                GlassDropdownEntry<String?>(value: c.id, label: c.name),
+                                if (!hidden.contains(c.id))
+                                  GlassDropdownEntry<String?>(value: c.id, label: c.name),
                             ],
                           ),
                         ),
@@ -169,7 +172,7 @@ class _ChannelListOverlayState extends ConsumerState<ChannelListOverlay> {
                     child: channelsAsync.when(
                       data: (all) {
                         final list = _catId == null
-                            ? all
+                            ? all.where((c) => !hidden.contains(c.categoryId)).toList()
                             : all.where((c) => c.categoryId == _catId).toList();
                         if (list.isEmpty) {
                           return const Center(

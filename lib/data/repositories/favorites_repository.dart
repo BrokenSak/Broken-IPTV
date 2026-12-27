@@ -1,28 +1,33 @@
 import '../models/favorite_item.dart';
+import '../services/playlist_scope.dart';
 import '../services/storage_service.dart';
 import '../services/sync_tombstones.dart';
 
 class FavoritesRepository {
   List<FavoriteItem> getAll() {
-    return StorageService.favoritesBox.values
-        .map(FavoriteItem.fromMap)
-        .toList(growable: false);
+    final scope = PlaylistScope.current;
+    final box = StorageService.favoritesBox;
+    return [
+      for (final k in box.keys)
+        if (PlaylistScope.owns(k, scope)) FavoriteItem.fromMap(box.get(k)!),
+    ];
   }
 
   bool isFavorite(FavoriteType type, String id) {
-    return StorageService.favoritesBox.containsKey('${type.name}:$id');
+    return StorageService.favoritesBox.containsKey(PlaylistScope.key('${type.name}:$id'));
   }
 
   /// Stamped with "now" and any pending tombstone dropped: both are what let
   /// the cross-device sync tell this add apart from an older removal.
   Future<void> add(FavoriteItem item) {
-    SyncTombstones.clear(SyncTombstones.favorites, item.key);
+    final key = PlaylistScope.key(item.key);
+    SyncTombstones.clear(SyncTombstones.favorites, key);
     final stamped = item.stamped(DateTime.now().millisecondsSinceEpoch);
-    return StorageService.favoritesBox.put(item.key, stamped.toMap());
+    return StorageService.favoritesBox.put(key, stamped.toMap());
   }
 
   Future<void> remove(FavoriteType type, String id) {
-    final key = '${type.name}:$id';
+    final key = PlaylistScope.key('${type.name}:$id');
     SyncTombstones.mark(SyncTombstones.favorites, key);
     return StorageService.favoritesBox.delete(key);
   }

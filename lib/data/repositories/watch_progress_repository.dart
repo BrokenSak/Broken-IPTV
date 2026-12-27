@@ -1,26 +1,32 @@
 import '../models/watch_progress.dart';
+import '../services/playlist_scope.dart';
 import '../services/storage_service.dart';
 import '../services/sync_tombstones.dart';
 
 class WatchProgressRepository {
   List<WatchProgress> getAll() {
-    return StorageService.watchProgressBox.values
-        .map(WatchProgress.fromMap)
-        .toList(growable: false);
+    final scope = PlaylistScope.current;
+    final box = StorageService.watchProgressBox;
+    return [
+      for (final k in box.keys)
+        if (PlaylistScope.owns(k, scope)) WatchProgress.fromMap(box.get(k)!),
+    ];
   }
 
   WatchProgress? get(String key) {
-    final m = StorageService.watchProgressBox.get(key);
+    final m = StorageService.watchProgressBox.get(PlaylistScope.key(key));
     return m == null ? null : WatchProgress.fromMap(m);
   }
 
   Future<void> save(WatchProgress p) {
     // Watching something again undoes a previous "rimuovi da Continua".
-    SyncTombstones.clear(SyncTombstones.progress, p.key);
-    return StorageService.watchProgressBox.put(p.key, p.toMap());
+    final key = PlaylistScope.key(p.key);
+    SyncTombstones.clear(SyncTombstones.progress, key);
+    return StorageService.watchProgressBox.put(key, p.toMap());
   }
 
-  Future<void> remove(String key) {
+  Future<void> remove(String unscoped) {
+    final key = PlaylistScope.key(unscoped);
     SyncTombstones.mark(SyncTombstones.progress, key);
     return StorageService.watchProgressBox.delete(key);
   }
@@ -48,7 +54,9 @@ class WatchProgressRepository {
     final bySeries = <String, WatchProgress>{};
     final everStarted = <String>{};
     for (final p in getAll()) {
-      if (p.kind != WatchKind.series || p.seriesId == null) continue;
+      // Segnata a mano non vuol dire guardata: spuntare una stagione vista altrove
+      // non deve metterla fra le cose in corso.
+      if (p.kind != WatchKind.series || p.seriesId == null || p.marked) continue;
       if (p.positionMs > 5000) everStarted.add(p.seriesId!);
       final existing = bySeries[p.seriesId];
       if (existing == null || p.updatedAt > existing.updatedAt) {

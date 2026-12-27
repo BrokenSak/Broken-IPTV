@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/playback_activity.dart';
 import '../data/repositories/sync_repository.dart';
+import '../data/services/playlist_scope.dart';
 import '../data/services/storage_service.dart';
 import '../data/services/sync_merge.dart';
 import '../data/services/sync_service.dart';
@@ -313,7 +314,9 @@ class SyncNotifier extends Notifier<SyncState> {
       final snapshot = await service.fetch(endpoint: endpoint, code: code);
       var remoteJson = snapshot?.blob;
       if (snapshot == null && StorageService.prefsBox.get(_encryptedKey) != true) {
-        remoteJson = await service.fetchLegacy(endpoint: endpoint, code: code);
+        final legacy = await service.fetchLegacy(endpoint: endpoint, code: code);
+        remoteJson =
+            legacy == null ? null : scopeLegacyBlob(legacy, PlaylistScope.current);
       }
       if (stale()) return null;
       final remote = remoteJson == null ? SyncBlob.empty : SyncBlob.fromJson(remoteJson);

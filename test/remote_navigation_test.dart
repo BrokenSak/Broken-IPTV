@@ -325,7 +325,7 @@ void main() {
 
     // Arrival: dal 78° giro OGNI riquadro è una fermata del telecomando, anche
     // quelli che non fanno niente (senza, col D-pad non si possono rileggere).
-    // La prima fermata è "Modifica la playlist": un Giù arriva alle chip del
+    // La prima fermata è "Aggiungi playlist": un Giù arriva alle chip del
     // rapporto d'aspetto, e due Destra si fermano sull'ultima, "Riempi".
     await _pressDown(tester, 1);
     for (var i = 0; i < 2; i++) {

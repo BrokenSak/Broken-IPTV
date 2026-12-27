@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../../core/reconnect_policy.dart';
+import '../../../core/track_labels.dart';
 import '../../../core/format.dart';
 import '../../../core/fullscreen.dart';
 import '../../../core/pip.dart';
@@ -186,6 +187,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   String? _currentAudioId;
   bool _autoAudioApplied = false;
 
+  List<SubtitleTrack> _subtitleTracks = const [];
+  String? _currentSubtitleId;
+  bool _autoSubtitleApplied = false;
+
   int? _pendingResumeMs;
 
   /// L'ultimo punto davvero raggiunto, null all'inizio di ogni contenuto.
@@ -318,13 +323,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       // the track list changes.
       _player.stream.tracks.listen((tracks) {
         if (!_subtitlesOn) _player.setSubtitleTrack(SubtitleTrack.no());
+        final subtitles =
+            tracks.subtitle.where((s) => s.id != 'auto' && s.id != 'no').toList();
+        if (mounted) setState(() => _subtitleTracks = subtitles);
+        _maybeApplySubtitle();
         final audios =
             tracks.audio.where((a) => a.id != 'auto' && a.id != 'no').toList();
         if (mounted) setState(() => _audioTracks = audios);
         _maybeApplyItalianAudio(audios);
       }),
       _player.stream.track.listen((track) {
-        if (mounted) setState(() => _currentAudioId = track.audio.id);
+        if (!mounted) return;
+        setState(() {
+          _currentAudioId = track.audio.id;
+          _currentSubtitleId = track.subtitle.id;
+        });
       }),
     ]);
 
@@ -382,6 +395,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _open(String url) {
     _currentUrl = url;
     _autoAudioApplied = false;
+    _autoSubtitleApplied = false;
     _restartTimer?.cancel();
     setState(() {
       _error = null;
@@ -807,11 +821,43 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _poke();
   }
 
+  static TrackInfo _infoOf(SubtitleTrack t) =>
+      (id: t.id, language: t.language, title: t.title);
+
   /// Subtitles on/off, picked from the controls-bar dropdown.
   void _setSubtitles(bool on) {
     setState(() => _subtitlesOn = on);
     _player.setSubtitleTrack(on ? SubtitleTrack.auto() : SubtitleTrack.no());
     _poke();
+  }
+
+  /// Una traccia precisa: la lingua si ricorda per i prossimi video.
+  void _selectSubtitle(String id) {
+    final track = _subtitleTracks.where((t) => t.id == id).firstOrNull;
+    if (track == null) return;
+    _autoSubtitleApplied = true;
+    setState(() {
+      _subtitlesOn = true;
+      _currentSubtitleId = id;
+    });
+    _player.setSubtitleTrack(track);
+    final language = languageName(track.language);
+    if (language != null) {
+      ref.read(playerSettingsProvider.notifier).setSubtitleLanguage(language);
+    }
+    _poke();
+  }
+
+  /// Una volta per video, se i sottotitoli sono accesi: la lingua preferita.
+  void _maybeApplySubtitle() {
+    if (!_subtitlesOn || _autoSubtitleApplied || _subtitleTracks.isEmpty) return;
+    _autoSubtitleApplied = true;
+    final id = preferredSubtitle(
+      _subtitleTracks.map(_infoOf).toList(),
+      ref.read(playerSettingsProvider).subtitleLanguage,
+    );
+    final track = _subtitleTracks.where((t) => t.id == id).firstOrNull;
+    if (track != null) _player.setSubtitleTrack(track);
   }
 
   void _selectAudio(AudioTrack track) {
@@ -1173,6 +1219,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         },
                         onMute: _toggleMute,
                         onSubtitlesChanged: _setSubtitles,
+                        subtitleTracks: _subtitleTracks.map(_infoOf).toList(),
+                        currentSubtitleId: _currentSubtitleId,
+                        onSelectSubtitle: _selectSubtitle,
                         onAspect: _toggleAspect,
                         onRate: _setRate,
                       ),

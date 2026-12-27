@@ -1,3 +1,5 @@
+import '../services/playlist_scope.dart';
+
 /// What was downloaded: a movie or a single series episode.
 enum DownloadType { vod, series }
 
@@ -54,9 +56,13 @@ class DownloadItem {
   final int total;
   final String? error;
 
-  static String vodKey(String streamId) => 'vod:$streamId';
+  static String vodKey(String streamId) => PlaylistScope.key('vod:$streamId');
   static String episodeKey(String seriesId, String episodeId) =>
-      'series:$seriesId:$episodeId';
+      PlaylistScope.key('series:$seriesId:$episodeId');
+
+  /// Appartiene alla playlist in uso? Se no il file si guarda lo stesso, ma il
+  /// suo numero di film qui indicherebbe un altro titolo.
+  bool get isFromCurrentPlaylist => PlaylistScope.owns(key, PlaylistScope.current);
 
   double get fraction =>
       total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;

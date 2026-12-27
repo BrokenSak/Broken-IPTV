@@ -44,7 +44,24 @@ class WatchProgress {
     required this.positionMs,
     required this.durationMs,
     required this.updatedAt,
+    this.marked = false,
   });
+
+  /// "Visto" messo a mano, senza averlo riprodotto. La durata è finta: quella
+  /// vera non si conosce, e serve solo che la barra risulti piena.
+  WatchProgress.watched({
+    required this.kind,
+    required this.name,
+    required this.url,
+    this.vodId,
+    this.seriesId,
+    this.episodeId,
+    this.episodeLabel,
+    this.imageUrl,
+    required this.updatedAt,
+  })  : positionMs = 1000,
+        durationMs = 1000,
+        marked = true;
 
   final WatchKind kind;
   final String? vodId;
@@ -57,6 +74,7 @@ class WatchProgress {
   final int positionMs;
   final int durationMs;
   final int updatedAt;
+  final bool marked;
 
   static String vodKey(String id) => 'vod:$id';
   static String seriesKey(String seriesId, String episodeId) => 'series:$seriesId:$episodeId';
@@ -93,6 +111,7 @@ class WatchProgress {
         'positionMs': positionMs,
         'durationMs': durationMs,
         'updatedAt': updatedAt,
+        if (marked) 'marked': true,
       };
 
   factory WatchProgress.fromMap(Map<dynamic, dynamic> m) => WatchProgress(
@@ -107,5 +126,6 @@ class WatchProgress {
         positionMs: (m['positionMs'] as num?)?.toInt() ?? 0,
         durationMs: (m['durationMs'] as num?)?.toInt() ?? 0,
         updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
+        marked: m['marked'] == true,
       );
 }

@@ -99,6 +99,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 'url': ?url,
                                 'streamId': c.streamId,
                                 'name': c.name,
+                                'isLive': '1',
                               }).toString());
                             },
                             child: ListTile(

@@ -222,7 +222,9 @@ class _DownloadTile extends ConsumerWidget {
       if (item.imageUrl != null) 'poster': item.imageUrl!,
     };
     WatchProgress? progress;
-    if (item.type == DownloadType.vod && item.vodId != null) {
+    if (!item.isFromCurrentPlaylist) {
+      // Nessun punto di ripresa: vedi [DownloadItem.isFromCurrentPlaylist].
+    } else if (item.type == DownloadType.vod && item.vodId != null) {
       params['vodId'] = item.vodId!;
       progress = wp.forVod(item.vodId!);
     } else if (item.seriesId != null && item.episodeId != null) {

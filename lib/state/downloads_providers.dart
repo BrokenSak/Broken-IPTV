@@ -117,7 +117,9 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
     var lastTotal = 0;
     try {
       // L'indirizzo salvato può essere di prima di una modifica alla playlist.
-      final source = await ref.read(xtreamSessionProvider.future).catchError((_) => null);
+      final source = item.isFromCurrentPlaylist
+          ? await ref.read(xtreamSessionProvider.future).catchError((_) => null)
+          : null;
       await service.download(
         url: currentStreamUrl(source,
             stored: item.remoteUrl, vodId: item.vodId, episodeId: item.episodeId),

@@ -6,16 +6,17 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/ui_mode.dart';
 import '../../../data/models/xtream_profile.dart';
 import '../../../data/services/local_cache.dart';
+import '../../../data/services/playlist_scope.dart';
 import '../../../data/services/xtream_api_service.dart';
 import '../../../state/profile_providers.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/tv_text_field.dart';
 
-/// Il modulo della playlist: la prima volta la aggiunge, da Impostazioni la
-/// modifica. La playlist del dispositivo è **una sola**, quindi se c'è già i
-/// campi arrivano compilati e salvare la sostituisce.
+/// Il modulo della playlist: ne aggiunge una, o modifica quella di [profileId].
 class AddProfileScreen extends ConsumerStatefulWidget {
-  const AddProfileScreen({super.key});
+  const AddProfileScreen({super.key, this.profileId});
+
+  final String? profileId;
 
   @override
   ConsumerState<AddProfileScreen> createState() => _AddProfileScreenState();
@@ -34,7 +35,7 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
   bool _saving = false;
   late PlaylistKind _kind;
 
-  /// La playlist che si sta modificando, null se è la prima.
+  /// La playlist che si sta modificando, null se è nuova.
   XtreamProfile? _existing;
 
   /// La password salvata non si rimostra: vuota vuol dire "tieni quella".
@@ -43,10 +44,8 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
   @override
   void initState() {
     super.initState();
-    final selected = ref.read(selectedProfileIdProvider);
-    final profiles = ref.read(profilesProvider);
     final p = _existing =
-        profiles.where((p) => p.id == selected).firstOrNull ?? profiles.firstOrNull;
+        ref.read(profilesProvider).where((p) => p.id == widget.profileId).firstOrNull;
     _kind = p?.kind ?? PlaylistKind.xtream;
     _nameController = TextEditingController(text: p?.name);
     _usernameController = TextEditingController(text: p?.username);
@@ -74,8 +73,15 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
     final repo = ref.read(profileRepositoryProvider);
     final existing = _existing;
     final id = existing?.id ?? repo.newId();
+    // Stesso server o stesso utente: è lo stesso abbonamento rinnovato, e
+    // preferiti e progressi restano i suoi.
+    String? scopeFor(XtreamProfile p) => existing != null &&
+            existing.kind == p.kind &&
+            (existing.isM3u || existing.host == p.host || existing.username == p.username)
+        ? PlaylistScope.of(existing)
+        : null;
 
-    final XtreamProfile profile;
+    XtreamProfile profile;
     String? password;
     if (_kind == PlaylistKind.m3u) {
       profile = XtreamProfile(
@@ -98,6 +104,7 @@ class _AddProfileScreenState extends ConsumerState<AddProfileScreen> {
       password = _passwordController.text;
     }
 
+    profile = profile.copyWith(scope: scopeFor(profile));
     // Prima di salvare: appena il profilo cambia, i cataloghi ripartono.
     if (existing != null &&
         (existing.kind != profile.kind ||

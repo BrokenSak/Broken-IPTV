@@ -9,6 +9,7 @@ class XtreamProfile {
     this.kind = PlaylistKind.xtream,
     this.m3uUrl,
     this.epgUrl,
+    this.scope,
   });
 
   final String id;
@@ -27,6 +28,9 @@ class XtreamProfile {
   /// Optional XMLTV EPG URL (kind == m3u).
   final String? epgUrl;
 
+  /// Sotto quale nome si salvano preferiti e progressi (vedi PlaylistScope).
+  final String? scope;
+
   bool get isM3u => kind == PlaylistKind.m3u;
 
   XtreamProfile copyWith({
@@ -36,6 +40,7 @@ class XtreamProfile {
     PlaylistKind? kind,
     String? m3uUrl,
     String? epgUrl,
+    String? scope,
   }) {
     return XtreamProfile(
       id: id,
@@ -45,6 +50,7 @@ class XtreamProfile {
       kind: kind ?? this.kind,
       m3uUrl: m3uUrl ?? this.m3uUrl,
       epgUrl: epgUrl ?? this.epgUrl,
+      scope: scope ?? this.scope,
     );
   }
 
@@ -56,6 +62,7 @@ class XtreamProfile {
         'kind': kind.name,
         'm3uUrl': m3uUrl,
         'epgUrl': epgUrl,
+        'scope': scope,
       };
 
   factory XtreamProfile.fromMap(Map<dynamic, dynamic> map) => XtreamProfile(
@@ -69,5 +76,6 @@ class XtreamProfile {
         ),
         m3uUrl: map['m3uUrl'] as String?,
         epgUrl: map['epgUrl'] as String?,
+        scope: map['scope'] as String?,
       );
 }

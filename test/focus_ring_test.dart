@@ -136,7 +136,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
     }
 
-    final label = find.text('Modifica la playlist');
+    final label = find.text('Aggiungi playlist');
     final stop = find.ancestor(of: label, matching: find.byType(TvFocusable));
     expect(stop, findsOneWidget, reason: 'la riga della playlist deve avere il suo stop');
 

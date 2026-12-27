@@ -8,6 +8,7 @@ import '../../../core/format.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/download_item.dart';
 import '../../../data/models/series_item.dart';
+import '../../../data/models/watch_progress.dart';
 import '../../../data/repositories/series_repository.dart';
 import '../../../state/downloads_providers.dart';
 import '../../../state/series_providers.dart';
@@ -15,6 +16,7 @@ import '../../../state/watch_progress_providers.dart';
 import '../../common/poster_image.dart';
 import '../../common/download_button.dart';
 import '../../common/glass_dropdown.dart';
+import '../../common/icon_action.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
 
@@ -106,6 +108,12 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
                     episodesBySeason: series.episodesBySeason,
                     onChanged: (v) => setState(() => _selectedSeason = v),
                   ),
+                  _SeasonWatchedButton(
+                    seriesId: widget.seriesId,
+                    seriesName: series.name,
+                    episodes: episodes,
+                    image: series.coverUrl,
+                  ),
                   if (downloadsSupported())
                     _SeasonDownloadButton(
                       seriesId: widget.seriesId,
@@ -128,6 +136,77 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => Center(child: Text('Errore: $error')),
+      ),
+    );
+  }
+}
+
+WatchProgress _watchedEpisode(
+  WidgetRef ref, {
+  required String seriesId,
+  required String seriesName,
+  required Episode episode,
+  required String? image,
+}) =>
+    WatchProgress.watched(
+      kind: WatchKind.series,
+      seriesId: seriesId,
+      episodeId: episode.id,
+      episodeLabel: '${episode.episodeNum}. ${episode.title}',
+      name: seriesName,
+      imageUrl: image,
+      url: ref
+              .read(seriesRepositoryProvider)
+              .value
+              ?.episodeUrl(episode.id, episode.containerExtension) ??
+          '',
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+
+/// Segna tutta la stagione come vista, o il contrario se lo è già.
+class _SeasonWatchedButton extends ConsumerWidget {
+  const _SeasonWatchedButton({
+    required this.seriesId,
+    required this.seriesName,
+    required this.episodes,
+    required this.image,
+  });
+
+  final String seriesId;
+  final String seriesName;
+  final List<Episode> episodes;
+  final String? image;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (episodes.isEmpty) return const SizedBox.shrink();
+    final seen = {
+      for (final p in ref.watch(watchProgressProvider))
+        if (p.seriesId == seriesId && p.finished) p.episodeId,
+    };
+    final todo = episodes.where((e) => !seen.contains(e.id)).toList();
+    void toggle() {
+      final notifier = ref.read(watchProgressProvider.notifier);
+      if (todo.isEmpty) {
+        notifier.removeAll([for (final e in episodes) WatchProgress.seriesKey(seriesId, e.id)]);
+      } else {
+        notifier.saveAll([
+          for (final e in todo)
+            _watchedEpisode(ref,
+                seriesId: seriesId, seriesName: seriesName, episode: e, image: image),
+        ]);
+      }
+    }
+
+    return TvFocusable(
+      borderRadius: 14,
+      onTap: toggle,
+      child: ExcludeFocus(
+        child: OutlinedButton.icon(
+          onPressed: toggle,
+          icon: Icon(todo.isEmpty ? Icons.remove_done : Icons.done_all, size: 20),
+          label: Text(todo.isEmpty ? 'Stagione non vista' : 'Stagione vista'),
+        ),
       ),
     );
   }
@@ -374,6 +453,25 @@ class _EpisodeTile extends ConsumerWidget {
       child: Row(
         children: [
           Expanded(child: playTile),
+          const SizedBox(width: 8),
+          IconAction(
+            icon: (progress?.finished ?? false) ? Icons.check_circle : Icons.check_circle_outline,
+            color: (progress?.finished ?? false) ? Colors.white : AppColors.textSecondary,
+            tooltip:
+                (progress?.finished ?? false) ? 'Segna come non visto' : 'Segna come visto',
+            onTap: () {
+              final notifier = ref.read(watchProgressProvider.notifier);
+              if (progress?.finished ?? false) {
+                notifier.remove(WatchProgress.seriesKey(seriesId, episode.id));
+              } else {
+                notifier.save(_watchedEpisode(ref,
+                    seriesId: seriesId,
+                    seriesName: seriesName,
+                    episode: episode,
+                    image: fallbackImage));
+              }
+            },
+          ),
           if (showDownload) ...[
             const SizedBox(width: 8),
             DownloadButton(

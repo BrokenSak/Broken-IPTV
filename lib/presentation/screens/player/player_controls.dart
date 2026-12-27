@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../../core/track_labels.dart';
 import '../../../core/fullscreen.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui_mode.dart';
@@ -34,27 +35,6 @@ String formatSpeed(double rate) {
 }
 
 /// Human-readable label for an audio track (language name, else title, else id).
-String _audioTrackLabel(AudioTrack t) {
-  final lang = (t.language ?? '').trim().toLowerCase();
-  const names = {
-    'ita': 'Italiano', 'it': 'Italiano',
-    'eng': 'Inglese', 'en': 'Inglese',
-    'spa': 'Spagnolo', 'es': 'Spagnolo',
-    'fra': 'Francese', 'fre': 'Francese', 'fr': 'Francese',
-    'deu': 'Tedesco', 'ger': 'Tedesco', 'de': 'Tedesco',
-    'por': 'Portoghese', 'pt': 'Portoghese',
-    'rus': 'Russo', 'ru': 'Russo',
-    'ara': 'Arabo', 'ar': 'Arabo',
-    'jpn': 'Giapponese', 'ja': 'Giapponese',
-    'zho': 'Cinese', 'chi': 'Cinese', 'zh': 'Cinese',
-  };
-  if (names.containsKey(lang)) return names[lang]!;
-  final title = (t.title ?? '').trim();
-  if (title.isNotEmpty) return title;
-  if (lang.isNotEmpty) return lang.toUpperCase();
-  return 'Traccia ${t.id}';
-}
-
 class PlayerTopBar extends ConsumerWidget {
   const PlayerTopBar({
     super.key,
@@ -371,7 +351,7 @@ class _AudioMenuButtonState extends State<_AudioMenuButton> {
                     color: t.id == widget.currentAudioId ? Colors.white : Colors.transparent,
                   ),
                   const SizedBox(width: 8),
-                  Text(_audioTrackLabel(t), style: const TextStyle(color: Colors.white)),
+                  Text(trackLabel((id: t.id, language: t.language, title: t.title)), style: const TextStyle(color: Colors.white)),
                 ],
               ),
             ),
@@ -564,6 +544,9 @@ class PlayerControlsPanel extends StatelessWidget {
     required this.onVolume,
     required this.onMute,
     required this.onSubtitlesChanged,
+    this.subtitleTracks = const [],
+    this.currentSubtitleId,
+    this.onSelectSubtitle,
     required this.onAspect,
     required this.onRate,
     required this.channelListOpen,
@@ -577,6 +560,9 @@ class PlayerControlsPanel extends StatelessWidget {
     required this.showVolume,
     required this.primaryFocusNode,
   });
+
+  static const _off = 'no';
+  static const _on = 'auto';
 
   /// Where the D-pad focus lands when the menu opens.
   final FocusNode primaryFocusNode;
@@ -599,6 +585,11 @@ class PlayerControlsPanel extends StatelessWidget {
   final VoidCallback onMute;
   /// Sets subtitles on/off from the dropdown.
   final ValueChanged<bool> onSubtitlesChanged;
+
+  /// I sottotitoli dentro il video; vuoto finché non si sa (o se non ce ne sono).
+  final List<TrackInfo> subtitleTracks;
+  final String? currentSubtitleId;
+  final ValueChanged<String>? onSelectSubtitle;
   final VoidCallback onAspect;
 
   /// Sets the playback speed from the dropdown.
@@ -776,13 +767,25 @@ class PlayerControlsPanel extends StatelessWidget {
                         color: Colors.white, fontWeight: FontWeight.w600),
                   ),
                 ),
-              PlayerMenuButton<bool>(
+              PlayerMenuButton<String>(
                 tooltip: 'Sottotitoli',
-                value: subtitlesOn,
-                onSelected: onSubtitlesChanged,
-                entries: const [
-                  PlayerMenuEntry(value: false, label: 'Sottotitoli off'),
-                  PlayerMenuEntry(value: true, label: 'Sottotitoli on'),
+                value: !subtitlesOn
+                    ? _off
+                    : subtitleTracks.isEmpty
+                        ? _on
+                        : currentSubtitleId ?? _on,
+                onSelected: (v) => switch (v) {
+                  _off => onSubtitlesChanged(false),
+                  _on => onSubtitlesChanged(true),
+                  _ => onSelectSubtitle?.call(v),
+                },
+                entries: [
+                  const PlayerMenuEntry(value: _off, label: 'Sottotitoli off'),
+                  if (subtitleTracks.isEmpty)
+                    const PlayerMenuEntry(value: _on, label: 'Sottotitoli on')
+                  else
+                    for (final (i, label) in subtitleLabels(subtitleTracks).indexed)
+                      PlayerMenuEntry(value: subtitleTracks[i].id, label: label),
                 ],
                 child: Icon(
                   subtitlesOn ? Icons.subtitles : Icons.subtitles_off_outlined,

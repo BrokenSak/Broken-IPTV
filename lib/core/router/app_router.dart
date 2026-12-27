@@ -61,7 +61,7 @@ final appRouter = GoRouter(
       routes: [
         GoRoute(
           path: 'add',
-          builder: (context, state) => _bg(const AddProfileScreen()),
+          builder: (context, state) => _bg(AddProfileScreen(profileId: state.uri.queryParameters['id'])),
         ),
       ],
     ),

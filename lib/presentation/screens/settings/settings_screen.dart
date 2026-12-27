@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/xtream_profile.dart';
 import '../../../data/services/content_source.dart';
 import '../../../data/services/device_mode_service.dart';
 import '../../../data/services/local_cache.dart';
@@ -14,6 +15,7 @@ import '../../../data/services/speed_test_service.dart';
 import '../../../data/services/adult_memory.dart';
 import '../../../data/services/storage_service.dart';
 import '../../../data/services/sync_merge.dart';
+import '../../../state/adult_lock_provider.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart';
 import '../../../state/player_settings_providers.dart';
@@ -23,6 +25,8 @@ import '../../../state/sync_providers.dart';
 import '../../../state/vod_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/app_dialogs.dart';
+import '../../common/icon_action.dart';
+import '../../common/pin_dialog.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/tv_text_field.dart';
 
@@ -76,7 +80,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context,
       title: 'Svuota cache?',
       message: 'Verranno eliminati preferiti, cronologia "Continua a guardare" e '
-          'immagini/cataloghi in cache. La playlist resta.'
+          'immagini/cataloghi in cache. Le playlist restano.'
           '${ref.read(syncProvider).enabled ? ' Con la sincronizzazione attiva, preferiti e cronologia tornano dagli altri dispositivi.' : ''}',
       confirmLabel: 'Svuota',
     );
@@ -119,29 +123,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         children: [
           const Text('Playlist', style: _kSectionTitle),
           const SizedBox(height: 8),
-          TvFocusable(
-            borderRadius: 14,
-            autofocus: true,
-            onTap: () => context.push('/profiles/add'),
-            child: const _Scheda(
-              child: Row(
-                children: [
-                  Icon(Icons.playlist_play, color: AppColors.textSecondary),
-                  SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Modifica la playlist', style: _kItemTitle),
-                        SizedBox(height: 2),
-                        Text('indirizzo, utente, password o link M3U', style: _kItemDesc),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          const _PlaylistSection(),
           if (debugAndroidSectionOverride ?? Platform.isAndroid) ...[
             const SizedBox(height: 24),
             const Text('Modalità dispositivo', style: _kSectionTitle),
@@ -245,6 +227,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 8),
           const _SpeedTestTile(),
           const SizedBox(height: 24),
+          const Text('Adulti', style: _kSectionTitle),
+          const SizedBox(height: 8),
+          const _AdultPinSection(),
+          const SizedBox(height: 24),
           const Text('Cache', style: _kSectionTitle),
           const SizedBox(height: 8),
           TvFocusable(
@@ -273,6 +259,113 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Le playlist: una è in uso (piena di bianco), le altre a un tocco.
+///
+/// ⚠️ Modifica ed elimina stanno **accanto** alla riga e non dentro: il
+/// telecomando non entra in un pulsante annidato in un elemento già a fuoco.
+class _PlaylistSection extends ConsumerWidget {
+  const _PlaylistSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final profiles = ref.watch(profilesProvider);
+    final selectedId = ref.watch(selectedProfileIdProvider);
+
+    Future<void> delete(XtreamProfile p) async {
+      final ok = await showAppConfirmDialog(
+        context,
+        title: 'Eliminare la playlist?',
+        message: '"${p.name}" sparisce da questo dispositivo, password compresa. '
+            'Se la riaggiungi ritrovi preferiti e cronologia.',
+        confirmLabel: 'Elimina',
+      );
+      if (!ok) return;
+      await ref.read(profilesProvider.notifier).remove(p.id);
+      if (context.mounted && ref.read(profilesProvider).isEmpty) context.go('/profiles');
+    }
+
+    return Column(
+      children: [
+        for (final (i, p) in profiles.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TvFocusable(
+                    borderRadius: 14,
+                    autofocus: i == 0,
+                    onTap: () => ref.read(selectedProfileIdProvider.notifier).select(p.id),
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: p.id == selectedId
+                            ? Colors.white
+                            : Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.glassBorder),
+                      ),
+                      child: Text(
+                        p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.id == selectedId ? Colors.black : AppColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                IconAction(
+                  icon: Icons.edit_outlined,
+                  tooltip: 'Modifica ${p.name}',
+                  onTap: () => context.push('/profiles/add?id=${p.id}'),
+                ),
+                IconAction(
+                  icon: Icons.delete_outline,
+                  tooltip: 'Elimina ${p.name}',
+                  onTap: () => delete(p),
+                ),
+              ],
+            ),
+          ),
+        TvFocusable(
+          borderRadius: 14,
+          autofocus: profiles.isEmpty,
+          onTap: () => context.push('/profiles/add'),
+          child: const _Scheda(
+            child: Row(
+              children: [
+                Icon(Icons.add, color: AppColors.textSecondary),
+                SizedBox(width: 12),
+                Expanded(child: Text('Aggiungi playlist', style: _kItemTitle)),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AdultPinSection extends ConsumerWidget {
+  const _AdultPinSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasPin = ref.watch(adultLockProvider).hasPin;
+    return _ActionRow(
+      icon: hasPin ? Icons.lock_outline : Icons.lock_open,
+      label: hasPin ? 'Togli il PIN' : 'Proteggi con un PIN',
+      detail: hasPin
+          ? 'Il gruppo Adulti si apre solo col PIN, e si richiude uscendo dall\'app.'
+          : 'Il gruppo Adulti è chiuso in fondo agli elenchi, ma chiunque può aprirlo.',
+      onTap: () => hasPin ? removeAdultPin(context, ref) : chooseAdultPin(context, ref),
     );
   }
 }
@@ -595,7 +688,7 @@ class _SyncSection extends ConsumerWidget {
           ),
         ),
         if (code == null) ...[
-          _SyncAction(
+          _ActionRow(
             icon: Icons.sync,
             label: 'Attiva su questo dispositivo',
             onTap: () {
@@ -603,18 +696,18 @@ class _SyncSection extends ConsumerWidget {
               notifier.syncNow();
             },
           ),
-          _SyncAction(
+          _ActionRow(
             icon: Icons.dialpad,
             label: 'Ho già un codice',
             onTap: insertCode,
           ),
         ] else ...[
-          _SyncAction(
+          _ActionRow(
             icon: Icons.sync,
             label: sync.running ? 'Sincronizzo…' : 'Sincronizza ora',
             onTap: notifier.syncNow,
           ),
-          _SyncAction(
+          _ActionRow(
             icon: Icons.cloud_off_outlined,
             label: 'Disattiva su questo dispositivo',
             onTap: turnOff,
@@ -625,8 +718,15 @@ class _SyncSection extends ConsumerWidget {
   }
 }
 
-class _SyncAction extends StatelessWidget {
-  const _SyncAction({required this.icon, required this.label, required this.onTap});
+class _ActionRow extends StatelessWidget {
+  const _ActionRow({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.detail,
+  });
+
+  final String? detail;
 
   final IconData icon;
   final String label;
@@ -643,7 +743,18 @@ class _SyncAction extends StatelessWidget {
           children: [
             Icon(icon, color: AppColors.textSecondary),
             const SizedBox(width: 12),
-            Expanded(child: Text(label, style: _kItemTitle)),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: _kItemTitle),
+                  if (detail != null) ...[
+                    const SizedBox(height: 2),
+                    Text(detail!, style: _kItemDesc),
+                  ],
+                ],
+              ),
+            ),
           ],
         ),
       ),

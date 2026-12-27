@@ -6,7 +6,9 @@ import '../../core/adult_filter.dart';
 import '../../core/fullscreen.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/xtream_category.dart';
+import '../../state/adult_lock_provider.dart';
 import 'grid_metrics.dart';
+import 'pin_dialog.dart';
 import 'tv_focusable.dart';
 import 'tv_text_field.dart';
 
@@ -29,6 +31,7 @@ class CatalogScaffold extends ConsumerStatefulWidget {
     required this.body,
     this.initialQuery = '',
     this.categoria,
+    this.action,
   });
 
   final String title;
@@ -43,6 +46,9 @@ class CatalogScaffold extends ConsumerStatefulWidget {
   /// minuscolo: scorrendo col telecomando non sai bene dove sei. Qui invece
   /// c'è spazio per il nome intero e per quante cose contiene.
   final CategoriaScelta? categoria;
+
+  /// Un pulsante in più nella barra ("Ordina").
+  final Widget? action;
 
   @override
   ConsumerState<CatalogScaffold> createState() => _CatalogScaffoldState();
@@ -105,6 +111,7 @@ class _CatalogScaffoldState extends ConsumerState<CatalogScaffold> {
               icon: const Icon(Icons.search),
               onPressed: () => setState(() => _searching = true),
             ),
+          ?widget.action,
           // Windows only: on Android the app is permanently fullscreen.
           if (fullscreenToggleAvailable)
             TvIconButton(
@@ -124,11 +131,24 @@ class _CatalogScaffoldState extends ConsumerState<CatalogScaffold> {
   }
 }
 
+/// La categoria da mostrare: se è per adulti e il PIN si è richiuso (l'app era
+/// finita in secondo piano) si torna a [fallback].
+String visibleCategory(
+  WidgetRef ref,
+  String? selected,
+  List<XtreamCategory> categories, {
+  required String fallback,
+}) {
+  final hidden = ref.watch(adultLockProvider).locked &&
+      categories.any((c) => c.id == selected && isAdultCategory(c.name));
+  return hidden ? fallback : selected ?? fallback;
+}
+
 /// Left-hand category list. Pins "CONTINUA A GUARDARE" (only when
 /// [showContinue]), "PREFERITI", and optionally "TUTTI"/"ULTIMI AGGIUNTI"
 /// ([showAll]/[showRecent]) on top, lists the normal categories, and groups all
 /// adult categories under a single collapsible "ADULTI" entry at the bottom.
-class CategorySidebar extends StatefulWidget {
+class CategorySidebar extends ConsumerStatefulWidget {
   const CategorySidebar({
     super.key,
     required this.categories,
@@ -157,11 +177,19 @@ class CategorySidebar extends StatefulWidget {
   final int recentCount;
 
   @override
-  State<CategorySidebar> createState() => _CategorySidebarState();
+  ConsumerState<CategorySidebar> createState() => _CategorySidebarState();
 }
 
-class _CategorySidebarState extends State<CategorySidebar> {
+class _CategorySidebarState extends ConsumerState<CategorySidebar> {
   bool _adultExpanded = false;
+
+  Future<void> _toggleAdult(bool open) async {
+    if (open) {
+      setState(() => _adultExpanded = false);
+    } else if (await askAdultPin(context, ref) && mounted) {
+      setState(() => _adultExpanded = true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -173,7 +201,8 @@ class _CategorySidebarState extends State<CategorySidebar> {
 
     // If the currently selected category is an adult one, keep the group open.
     final selectedIsAdult = adult.any((c) => c.id == widget.selectedId);
-    final adultOpen = _adultExpanded || selectedIsAdult;
+    final locked = ref.watch(adultLockProvider).locked;
+    final adultOpen = !locked && (_adultExpanded || selectedIsAdult);
 
     final rows = <Widget>[];
     var first = true;
@@ -250,7 +279,8 @@ class _CategorySidebarState extends State<CategorySidebar> {
       rows.add(_AdultHeader(
         expanded: adultOpen,
         count: adult.length,
-        onTap: () => setState(() => _adultExpanded = !adultOpen),
+        locked: locked,
+        onTap: () => _toggleAdult(adultOpen),
       ));
       if (adultOpen) {
         for (final c in adult) {
@@ -287,9 +317,15 @@ class _CategorySidebarState extends State<CategorySidebar> {
 }
 
 class _AdultHeader extends StatelessWidget {
-  const _AdultHeader({required this.expanded, required this.count, required this.onTap});
+  const _AdultHeader({
+    required this.expanded,
+    required this.locked,
+    required this.count,
+    required this.onTap,
+  });
 
   final bool expanded;
+  final bool locked;
   final int count;
   final VoidCallback onTap;
 
@@ -315,7 +351,12 @@ class _AdultHeader extends StatelessWidget {
             Text('$count',
                 style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
             const SizedBox(width: 4),
-            Icon(expanded ? Icons.expand_less : Icons.expand_more,
+            Icon(
+                locked
+                    ? Icons.lock_outline
+                    : expanded
+                        ? Icons.expand_less
+                        : Icons.expand_more,
                 size: 20, color: AppColors.textSecondary),
           ],
         ),

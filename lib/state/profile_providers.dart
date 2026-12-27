@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../data/models/xtream_profile.dart';
 import '../data/repositories/profile_repository.dart';
+import '../data/services/playlist_scope.dart';
 import '../data/services/secure_credentials_service.dart';
 import '../data/services/storage_service.dart';
 import '../data/services/xtream_api_service.dart';
@@ -56,7 +57,7 @@ final profilesProvider = NotifierProvider<ProfilesNotifier, List<XtreamProfile>>
 /// happens only from the Settings screen. Falls back to the first available
 /// profile when the saved one no longer exists.
 class SelectedProfileIdNotifier extends Notifier<String?> {
-  static const _prefsKey = 'selected_profile_id';
+  static const _prefsKey = PlaylistScope.selectedKey;
 
   @override
   String? build() {
@@ -67,8 +68,10 @@ class SelectedProfileIdNotifier extends Notifier<String?> {
   }
 
   void select(String? id) {
-    state = id;
+    // Prima il disco (in memoria vale subito): chi reagisce al cambio legge da lì
+    // quali preferiti mostrare.
     StorageService.prefsBox.put(_prefsKey, id);
+    state = id;
   }
 }
 

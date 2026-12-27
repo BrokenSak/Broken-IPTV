@@ -11,6 +11,8 @@ import '../../../data/models/vod_item.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart' show xtreamSessionProvider;
 import '../../../state/adult_gate.dart';
+import '../../../state/catalog_sort.dart';
+import '../../../state/search_providers.dart';
 import '../../../state/resume.dart';
 import '../../../state/vod_providers.dart';
 import '../../../state/watch_progress_providers.dart';
@@ -22,8 +24,10 @@ import '../../common/favorite_button.dart';
 import '../../common/grid_metrics.dart';
 import '../../common/lista_in_attesa.dart';
 import '../../common/remove_button.dart';
+import '../../common/sort_button.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
+import '../../common/watched_badge.dart';
 
 class VodScreen extends ConsumerStatefulWidget {
   const VodScreen({super.key});
@@ -71,11 +75,14 @@ class _VodScreenState extends ConsumerState<VodScreen> {
             .continueMovies()
             .where((p) => gate.ammette(p.vodId))
             .length;
+    final selected =
+        visibleCategory(ref, _selectedCategoryId, catsOra, fallback: kContinueCategoryId);
     return CatalogScaffold(
       title: 'Film',
       onSearch: (q) => setState(() => _query = q),
+      action: SortButton(provider: vodSortProvider),
       categoria: categoriaScelta(
-        id: _selectedCategoryId ?? kContinueCategoryId,
+        id: selected,
         categorie: catsOra,
         conteggi: contiOra,
         preferiti: nPreferiti,
@@ -85,7 +92,6 @@ class _VodScreenState extends ConsumerState<VodScreen> {
       ),
       body: categories.when(
         data: (cats) {
-          _selectedCategoryId ??= kContinueCategoryId;
           final counts = ref.watch(vodCategoryCountsProvider).value ?? const {};
           final adultCatIds = {for (final c in cats) if (isAdultCategory(c.name)) c.id};
           final total = counts.entries
@@ -95,7 +101,7 @@ class _VodScreenState extends ConsumerState<VodScreen> {
             children: [
               CategorySidebar(
                 categories: cats,
-                selectedId: _selectedCategoryId!,
+                selectedId: selected,
                 counts: counts,
                 showContinue: true,
                 showAll: true,
@@ -110,7 +116,7 @@ class _VodScreenState extends ConsumerState<VodScreen> {
               // adultCatIds arriva da qui, già pronto: se le viste d'insieme
               // se lo andassero a prendere da sole ci sarebbe un fotogramma
               // in cui non lo sanno ancora, e in quel fotogramma c'è il porno.
-              Expanded(child: _content(adultCatIds)),
+              Expanded(child: _content(selected, adultCatIds)),
             ],
           );
         },
@@ -127,8 +133,8 @@ class _VodScreenState extends ConsumerState<VodScreen> {
     );
   }
 
-  Widget _content(Set<String> adultCatIds) {
-    switch (_selectedCategoryId) {
+  Widget _content(String selected, Set<String> adultCatIds) {
+    switch (selected) {
       case kContinueCategoryId:
         return const _VodContinue();
       case kFavoritesCategoryId:
@@ -138,7 +144,7 @@ class _VodScreenState extends ConsumerState<VodScreen> {
       case kRecentCategoryId:
         return _VodRecent(adultCats: adultCatIds);
       default:
-        return _VodGrid(categoryId: _selectedCategoryId!);
+        return _VodGrid(categoryId: selected);
     }
   }
 
@@ -282,7 +288,7 @@ class _VodAll extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final all = ref.watch(allVodProvider);
+    final all = ref.watch(sortedVodProvider);
     return all.when(
       data: (items) {
         final visible = items.where((i) => !adultCats.contains(i.categoryId)).toList();
@@ -334,11 +340,12 @@ class _VodSearchResults extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final all = ref.watch(allVodProvider);
+    final all = ref.watch(sortedVodProvider);
+    final hidden = ref.watch(hiddenVodCategoriesProvider);
     return all.when(
       data: (items) {
         final q = query.toLowerCase();
-        final filtered = items.where((m) => m.name.toLowerCase().contains(q)).toList();
+        final filtered = items.where((m) => !hidden.contains(m.categoryId) && m.name.toLowerCase().contains(q)).toList();
         if (filtered.isEmpty) return const Center(child: Text('Nessun film trovato.'));
         return _posterGrid(filtered);
       },
@@ -362,7 +369,7 @@ class _VodGrid extends ConsumerWidget {
     // _ChannelGrid): panels that ignore category_id on get_vod_streams return
     // an empty per-category list, so the category looked empty. The full list
     // is already fetched for the counts.
-    final all = ref.watch(allVodProvider);
+    final all = ref.watch(sortedVodProvider);
 
     return all.when(
       data: (items) {
@@ -412,6 +419,7 @@ class _VodPoster extends ConsumerWidget {
                         : const _PosterFallback(),
                   ),
                 ),
+                Positioned(top: 0, left: 0, child: WatchedBadge(vodId: item.streamId)),
                 // On TV this renders as a non-focusable badge (see FavoriteButton).
                 Positioned(
                   top: 0,

@@ -39,11 +39,17 @@ REPO_TAG_STABILE="v1.0.0"
 REPO_TAG_BETA="beta"
 APK_LOCALE="build/app/outputs/flutter-apk/app-release.apk"
 EXE_LOCALE="installer/output/BrokenIPTV.exe"
-AAPT="/c/Android/build-tools/35.0.0/aapt2.exe"
+SDK="/c/Android/sdk"
+AAPT="$SDK/build-tools/35.0.0/aapt2.exe"
 ISCC="/c/Users/aless/AppData/Local/Programs/Inno Setup 6/ISCC.exe"
 
-export ANDROID_HOME=/c/Android
-export PATH="/c/src/flutter/bin:/c/Android/platform-tools:$PATH"
+export ANDROID_HOME="$SDK"
+export PATH="/c/src/flutter/bin:$SDK/platform-tools:$PATH"
+
+VERSION_URL="https://raw.githubusercontent.com/BrokenSak/Broken-IPTV/main/version.json"
+
+# Un campo del JSON in ingresso.
+campo() { node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8"))[process.argv[1]])' "$1"; }
 
 msg() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
@@ -128,7 +134,7 @@ comando_promuovi() {
   echo "  in promozione: $versione (build $build)"
 
   local build_online
-  build_online="$(python -c "import json,urllib.request;print(json.load(urllib.request.urlopen('https://raw.githubusercontent.com/BrokenSak/Broken-IPTV/main/version.json'))['build'])")"
+  build_online="$(curl -fsS "$VERSION_URL" | campo build)"
   if [ "$build" -le "$build_online" ]; then
     echo "Il build online e' gia' $build_online: questa beta non e' piu' recente." >&2
     exit 1
@@ -140,20 +146,16 @@ comando_promuovi() {
 
   msg "3/4  version.json"
   # Le impronte dei file: l'app non apre un aggiornamento che non corrisponde.
-  python - "$build" "$versione" "$note" "$tmp/BrokenIPTV.apk" "$tmp/BrokenIPTV.exe" <<'PY'
-import hashlib, json, sys
-build, versione, note = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-def impronta(percorso):
-    with open(percorso, 'rb') as f:
-        return hashlib.sha256(f.read()).hexdigest()
-with open('version.json', encoding='utf-8') as f:
-    d = json.load(f)
-d['build'], d['version'], d['notes'] = build, versione, note
-d['apkSha256'], d['exeSha256'] = impronta(sys.argv[4]), impronta(sys.argv[5])
-with open('version.json', 'w', encoding='utf-8', newline='\n') as f:
-    json.dump(d, f, ensure_ascii=False, indent=2)
-    f.write('\n')
-PY
+  node - "$build" "$versione" "$note" "$tmp/BrokenIPTV.apk" "$tmp/BrokenIPTV.exe" <<'JS'
+const fs = require('fs'), { createHash } = require('crypto');
+const [build, version, notes, apk, exe] = process.argv.slice(2);
+const impronta = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+const d = JSON.parse(fs.readFileSync('version.json', 'utf8'));
+Object.assign(d, {
+  build: Number(build), version, notes, apkSha256: impronta(apk), exeSha256: impronta(exe),
+});
+fs.writeFileSync('version.json', JSON.stringify(d, null, 2) + '\n');
+JS
 
   msg "4/4  Commit e push"
   git add version.json
@@ -168,9 +170,9 @@ Promossa dalla beta senza ricostruire: il binario e' lo stesso provato."
 
 comando_stato() {
   local online
-  online="$(curl -s https://raw.githubusercontent.com/BrokenSak/Broken-IPTV/main/version.json)"
+  online="$(curl -s "$VERSION_URL")"
   echo "STABILE (quella che ricevono tutti)"
-  python -c "import json,sys;d=json.loads(sys.stdin.read());print('  '+d['version']+'  build '+str(d['build']))" <<<"$online"
+  echo "  $(campo version <<<"$online")  build $(campo build <<<"$online")"
   echo "BETA (solo installazione a mano)"
   local tmp; tmp="$(mktemp -d)"
   if gh release download "$REPO_TAG_BETA" --dir "$tmp" --pattern 'BrokenIPTV.apk' --clobber >/dev/null 2>&1; then

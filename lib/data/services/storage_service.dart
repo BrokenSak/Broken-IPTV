@@ -5,6 +5,7 @@ import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/build_channel.dart';
+import 'playlist_scope.dart';
 
 /// Thin wrapper around the local Hive boxes used across the app.
 /// Boxes hold plain Map data — no generated type adapters needed.
@@ -75,6 +76,7 @@ class StorageService {
     downloadsBox = await Hive.openBox<Map>(downloadsBoxName);
     tombstonesBox = await Hive.openBox<int>(tombstonesBoxName);
     adultBox = await Hive.openBox<bool>(adultBoxName);
+    await PlaylistScope.adoptLegacy();
   }
 
   static const _boxNames = [

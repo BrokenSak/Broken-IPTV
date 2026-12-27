@@ -8,6 +8,7 @@ import '../../../core/format.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/download_item.dart';
 import '../../../data/models/vod_item.dart';
+import '../../../data/models/watch_progress.dart';
 import '../../../state/vod_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/download_button.dart';
@@ -142,6 +143,21 @@ class VodDetailScreen extends ConsumerWidget {
                                 ),
                               ),
                             ),
+                          TvFocusable(
+                            borderRadius: 14,
+                            onTap: () => _toggleWatched(ref, movie, progress),
+                            child: ExcludeFocus(
+                              child: OutlinedButton.icon(
+                                onPressed: () => _toggleWatched(ref, movie, progress),
+                                icon: Icon((progress?.finished ?? false)
+                                    ? Icons.remove_done
+                                    : Icons.done_all),
+                                label: Text((progress?.finished ?? false)
+                                    ? 'Segna come non visto'
+                                    : 'Segna come visto'),
+                              ),
+                            ),
+                          ),
                           // Downloads: phone (touch) mode on the APK only.
                           if (downloadsSupported()) _downloadButton(ref, movie),
                         ],
@@ -174,6 +190,26 @@ class VodDetailScreen extends ConsumerWidget {
         vodId: vodId,
       ),
     );
+  }
+
+  void _toggleWatched(WidgetRef ref, VodDetail movie, WatchProgress? progress) {
+    final notifier = ref.read(watchProgressProvider.notifier);
+    if (progress?.finished ?? false) {
+      notifier.remove(WatchProgress.vodKey(vodId));
+      return;
+    }
+    notifier.save(WatchProgress.watched(
+      kind: WatchKind.vod,
+      vodId: vodId,
+      name: movie.name,
+      imageUrl: movie.posterUrl,
+      url: ref
+              .read(vodRepositoryProvider)
+              .value
+              ?.streamUrl(movie.streamId, movie.containerExtension) ??
+          '',
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    ));
   }
 
   void _play(BuildContext context, WidgetRef ref, dynamic movie, {required int resumeMs}) {

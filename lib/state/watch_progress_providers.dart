@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/models/watch_progress.dart';
 import '../data/repositories/watch_progress_repository.dart';
+import 'profile_providers.dart';
 
 final watchProgressRepositoryProvider = Provider<WatchProgressRepository>((ref) {
   return WatchProgressRepository();
@@ -10,7 +11,10 @@ final watchProgressRepositoryProvider = Provider<WatchProgressRepository>((ref) 
 /// Exposes all progress entries and refreshes when any is written.
 class WatchProgressNotifier extends Notifier<List<WatchProgress>> {
   @override
-  List<WatchProgress> build() => ref.watch(watchProgressRepositoryProvider).getAll();
+  List<WatchProgress> build() {
+    ref.watch(selectedProfileIdProvider); // ogni playlist ha i suoi
+    return ref.watch(watchProgressRepositoryProvider).getAll();
+  }
 
   Future<void> save(WatchProgress p) async {
     final repo = ref.read(watchProgressRepositoryProvider);
@@ -21,6 +25,23 @@ class WatchProgressNotifier extends Notifier<List<WatchProgress>> {
   Future<void> remove(String key) async {
     final repo = ref.read(watchProgressRepositoryProvider);
     await repo.remove(key);
+    state = repo.getAll();
+  }
+
+  /// Più voci in una volta sola (una stagione intera).
+  Future<void> saveAll(Iterable<WatchProgress> items) async {
+    final repo = ref.read(watchProgressRepositoryProvider);
+    for (final p in items) {
+      await repo.save(p);
+    }
+    state = repo.getAll();
+  }
+
+  Future<void> removeAll(Iterable<String> keys) async {
+    final repo = ref.read(watchProgressRepositoryProvider);
+    for (final key in keys) {
+      await repo.remove(key);
+    }
     state = repo.getAll();
   }
 
@@ -52,3 +73,9 @@ class WatchProgressNotifier extends Notifier<List<WatchProgress>> {
 
 final watchProgressProvider =
     NotifierProvider<WatchProgressNotifier, List<WatchProgress>>(WatchProgressNotifier.new);
+
+/// I film visti fino in fondo, o segnati a mano.
+final watchedVodIdsProvider = Provider<Set<String>>((ref) => {
+      for (final p in ref.watch(watchProgressProvider))
+        if (p.kind == WatchKind.vod && p.finished && p.vodId != null) p.vodId!,
+    });

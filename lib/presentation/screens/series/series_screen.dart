@@ -11,6 +11,8 @@ import '../../../data/models/series_item.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart' show xtreamSessionProvider;
 import '../../../state/adult_gate.dart';
+import '../../../state/catalog_sort.dart';
+import '../../../state/search_providers.dart';
 import '../../../state/resume.dart';
 import '../../../state/series_providers.dart';
 import '../../../state/watch_progress_providers.dart';
@@ -22,6 +24,7 @@ import '../../common/favorite_button.dart';
 import '../../common/grid_metrics.dart';
 import '../../common/lista_in_attesa.dart';
 import '../../common/remove_button.dart';
+import '../../common/sort_button.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
 
@@ -69,11 +72,14 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
             .continueSeries()
             .where((p) => gate.ammette(p.seriesId))
             .length;
+    final selected =
+        visibleCategory(ref, _selectedCategoryId, catsOra, fallback: kContinueCategoryId);
     return CatalogScaffold(
       title: 'Serie',
       onSearch: (q) => setState(() => _query = q),
+      action: SortButton(provider: seriesSortProvider),
       categoria: categoriaScelta(
-        id: _selectedCategoryId ?? kContinueCategoryId,
+        id: selected,
         categorie: catsOra,
         conteggi: contiOra,
         preferiti: nPreferiti,
@@ -83,7 +89,6 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
       ),
       body: categories.when(
         data: (cats) {
-          _selectedCategoryId ??= kContinueCategoryId;
           final counts = ref.watch(seriesCategoryCountsProvider).value ?? const {};
           final adultCatIds = {for (final c in cats) if (isAdultCategory(c.name)) c.id};
           final total = counts.entries
@@ -93,7 +98,7 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
             children: [
               CategorySidebar(
                 categories: cats,
-                selectedId: _selectedCategoryId!,
+                selectedId: selected,
                 counts: counts,
                 showContinue: true,
                 showAll: true,
@@ -108,7 +113,7 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
               // adultCatIds arriva da qui, già pronto: se le viste d'insieme
               // se lo andassero a prendere da sole ci sarebbe un fotogramma
               // in cui non lo sanno ancora, e in quel fotogramma c'è il porno.
-              Expanded(child: _content(adultCatIds)),
+              Expanded(child: _content(selected, adultCatIds)),
             ],
           );
         },
@@ -125,8 +130,8 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
     );
   }
 
-  Widget _content(Set<String> adultCatIds) {
-    switch (_selectedCategoryId) {
+  Widget _content(String selected, Set<String> adultCatIds) {
+    switch (selected) {
       case kContinueCategoryId:
         return const _SeriesContinue();
       case kFavoritesCategoryId:
@@ -136,7 +141,7 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
       case kRecentCategoryId:
         return _SeriesRecent(adultCats: adultCatIds);
       default:
-        return _SeriesGrid(categoryId: _selectedCategoryId!);
+        return _SeriesGrid(categoryId: selected);
     }
   }
 
@@ -286,7 +291,7 @@ class _SeriesAll extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final all = ref.watch(allSeriesProvider);
+    final all = ref.watch(sortedSeriesProvider);
     return all.when(
       data: (items) {
         final visible = items.where((i) => !adultCats.contains(i.categoryId)).toList();
@@ -338,11 +343,12 @@ class _SeriesSearchResults extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final all = ref.watch(allSeriesProvider);
+    final all = ref.watch(sortedSeriesProvider);
+    final hidden = ref.watch(hiddenSeriesCategoriesProvider);
     return all.when(
       data: (items) {
         final q = query.toLowerCase();
-        final filtered = items.where((s) => s.name.toLowerCase().contains(q)).toList();
+        final filtered = items.where((s) => !hidden.contains(s.categoryId) && s.name.toLowerCase().contains(q)).toList();
         if (filtered.isEmpty) return const Center(child: Text('Nessuna serie trovata.'));
         return _posterGrid(filtered);
       },
@@ -366,7 +372,7 @@ class _SeriesGrid extends ConsumerWidget {
     // _ChannelGrid): panels that ignore category_id on get_series return an
     // empty per-category list, so the category looked empty. The full list is
     // already fetched for the counts.
-    final all = ref.watch(allSeriesProvider);
+    final all = ref.watch(sortedSeriesProvider);
 
     return all.when(
       data: (items) {

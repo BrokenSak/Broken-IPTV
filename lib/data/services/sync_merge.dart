@@ -88,6 +88,20 @@ class SyncBlob {
   }
 }
 
+/// I dati del vecchio formato non dicono di quale playlist sono: ce n'era una
+/// sola, quella in uso.
+Map<String, dynamic> scopeLegacyBlob(Map<String, dynamic> json, String scope) {
+  if (scope.isEmpty) return json;
+  Object? section(Object? raw) => raw is Map
+      ? {for (final e in raw.entries) '${e.key}'.contains('|') ? e.key : '$scope|${e.key}': e.value}
+      : raw;
+  return {
+    ...json,
+    'favorites': section(json['favorites']),
+    'progress': section(json['progress']),
+  };
+}
+
 /// Merges two blobs entry by entry: the most recently touched version of each
 /// key wins, a removal being just another version. Both devices run this on
 /// the same pair of blobs, so the result must not depend on which side is

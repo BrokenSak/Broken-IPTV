@@ -29,6 +29,7 @@ class PlayerSettings {
     required this.subtitlesEnabled,
     required this.skipSeconds,
     required this.volume,
+    this.subtitleLanguage,
   });
 
   final VideoAspect aspect;
@@ -41,17 +42,22 @@ class PlayerSettings {
   /// The desktop gain boost on top of it lives in the player screen.
   final double volume;
 
+  /// La lingua dei sottotitoli scelta l'ultima volta ("Inglese").
+  final String? subtitleLanguage;
+
   PlayerSettings copyWith({
     VideoAspect? aspect,
     bool? subtitlesEnabled,
     int? skipSeconds,
     double? volume,
+    String? subtitleLanguage,
   }) {
     return PlayerSettings(
       aspect: aspect ?? this.aspect,
       subtitlesEnabled: subtitlesEnabled ?? this.subtitlesEnabled,
       skipSeconds: skipSeconds ?? this.skipSeconds,
       volume: volume ?? this.volume,
+      subtitleLanguage: subtitleLanguage ?? this.subtitleLanguage,
     );
   }
 }
@@ -63,6 +69,7 @@ class PlayerSettingsNotifier extends Notifier<PlayerSettings> {
   static const _subtitlesKey = 'subtitles_enabled';
   static const _skipKey = 'skip_seconds';
   static const _volumeKey = 'player_volume';
+  static const _subtitleLanguageKey = 'subtitle_language';
 
   @override
   PlayerSettings build() {
@@ -81,6 +88,7 @@ class PlayerSettingsNotifier extends Notifier<PlayerSettings> {
       subtitlesEnabled: subtitles,
       skipSeconds: kSkipOptions.contains(skip) ? skip : 10,
       volume: volume.clamp(0, 100),
+      subtitleLanguage: StorageService.prefsBox.get(_subtitleLanguageKey) as String?,
     );
   }
 
@@ -93,6 +101,11 @@ class PlayerSettingsNotifier extends Notifier<PlayerSettings> {
     final v = volume.clamp(0, 100).toDouble();
     StorageService.prefsBox.put(_volumeKey, v);
     state = state.copyWith(volume: v);
+  }
+
+  void setSubtitleLanguage(String language) {
+    StorageService.prefsBox.put(_subtitleLanguageKey, language);
+    state = state.copyWith(subtitleLanguage: language);
   }
 
   Future<void> setAspect(VideoAspect aspect) async {

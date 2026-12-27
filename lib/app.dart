@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/fullscreen.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'state/adult_lock_provider.dart';
 import 'state/sync_providers.dart';
 import 'state/update_providers.dart';
 
@@ -38,7 +39,7 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
     // re-check below matters just as much on the desktop.
     _lifecycle = AppLifecycleListener(
       onResume: _onResume,
-      onPause: _syncInBackground,
+      onPause: _onPause,
     );
     // Reconciliation at startup: pulls what the other devices did and pushes
     // anything a crash (or a swipe-kill) left unsent. No-op when sync is off.
@@ -63,7 +64,8 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
     unawaited(ref.read(syncProvider.notifier).syncOnResume());
   }
 
-  void _syncInBackground() {
+  void _onPause() {
+    ref.read(adultLockProvider.notifier).lock();
     unawaited(ref.read(syncProvider.notifier).syncIfChanged());
   }
 

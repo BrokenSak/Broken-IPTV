@@ -465,7 +465,8 @@ void main() {
     tester.view.devicePixelRatio = _kFirestickDpr;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(MaterialApp(
+    await tester.pumpWidget(ProviderScope(
+        child: MaterialApp(
       theme: AppTheme.dark,
       home: Scaffold(
         body: Row(
@@ -488,7 +489,7 @@ void main() {
         data: MediaQuery.of(context).copyWith(navigationMode: NavigationMode.directional),
         child: child ?? const SizedBox.shrink(),
       ),
-    ));
+    )));
     await _settle(tester);
 
     final bad = await _clippedRings(tester, maxHops: 12);
