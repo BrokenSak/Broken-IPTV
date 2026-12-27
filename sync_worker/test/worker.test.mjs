@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 
 import worker from '../src/index.js';
 
@@ -27,14 +27,22 @@ class FakeD1 {
 const ID = 'a'.repeat(64);
 const CODE = 'ABCDEFGHJKLM';
 let env;
+let pending;
+const ctx = { waitUntil: (p) => pending.push(p) };
+const realFetch = globalThis.fetch;
 const call = (method, path, { body, headers } = {}) =>
-  worker.fetch(new Request(`https://x${path}`, { method, body, headers }), env);
+  worker.fetch(new Request(`https://x${path}`, { method, body, headers }), env, ctx);
 const put = (data, headers) =>
   call('PUT', `/v2/blob/${ID}`, { body: JSON.stringify({ v: 2, data }), headers });
 const NEW = { 'if-none-match': '*' };
 
 beforeEach(() => {
   env = { DB: new FakeD1() };
+  pending = [];
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
 });
 
 test('un codice nuovo funziona da solo, senza che nessuno lo abiliti', async () => {
@@ -112,4 +120,60 @@ test('la pulizia toglie solo i blob abbandonati', async () => {
   await worker.scheduled({}, env);
   assert.equal((await call('GET', `/v2/blob/${ID}`)).status, 200);
   assert.equal((await call('GET', `/v2/blob/${'b'.repeat(64)}`)).status, 404);
+});
+
+function fakeTmdb({ down = false } = {}) {
+  const calls = [];
+  globalThis.fetch = async (url, { headers }) => {
+    calls.push(String(url));
+    assert.equal(headers.authorization, 'Bearer segreto');
+    if (down) return new Response('no', { status: 503 });
+    const tv = /\/(tv|discover\/tv|trending\/tv)/.test(new URL(url).pathname);
+    const n = Number(new URL(url).searchParams.get('page'));
+    const base = { id: n, overview: 'lungo', poster_path: `/${n}.jpg` };
+    return Response.json({
+      results: [
+        tv
+          ? { ...base, name: `Serie ${n}`, original_name: `Show ${n}`, first_air_date: '2026-01-02' }
+          : { ...base, title: `Film ${n}`, original_title: `Film ${n}`, release_date: '2025-05-01' },
+        { id: 99, title: 'No', adult: true },
+      ],
+    });
+  };
+  return calls;
+}
+
+test('consigli: senza chiave TMDB non ci sono, e l\'app se la cava', async () => {
+  assert.equal((await call('GET', '/v1/discover')).status, 404);
+});
+
+test('consigli: si costruiscono una volta e poi si servono da qui', async () => {
+  env.TMDB_TOKEN = 'segreto';
+  const calls = fakeTmdb();
+  const body = await (await call('GET', '/v1/discover')).json();
+  const trending = body.sections.find((s) => s.id === 'trending');
+  assert.deepEqual(trending.items[0], { k: 'movie', id: 1, t: 'Film 1', y: 2025, p: '/1.jpg' });
+  assert.deepEqual(trending.items[1], { k: 'tv', id: 1, t: 'Serie 1', o: 'Show 1', y: 2026, p: '/1.jpg' });
+  assert.ok(body.sections.every((s) => s.items.every((x) => x.t !== 'No')));
+  // Il piano gratuito ammette 50 richieste per esecuzione.
+  assert.ok(calls.length < 45, `${calls.length} richieste`);
+  const n = calls.length;
+  await call('GET', '/v1/discover');
+  assert.equal(calls.length, n);
+  assert.ok(!JSON.stringify(body).includes('segreto'));
+});
+
+test('consigli: con TMDB giù resta l\'elenco di prima, senza insistere', async () => {
+  env.TMDB_TOKEN = 'segreto';
+  fakeTmdb();
+  const before = await (await call('GET', '/v1/discover')).text();
+  await env.DB.prepare('UPDATE discover SET refresh_at = 1').run();
+  const calls = fakeTmdb({ down: true });
+  assert.equal(await (await call('GET', '/v1/discover')).text(), before);
+  await Promise.all(pending);
+  const n = calls.length;
+  assert.ok(n > 0);
+  assert.equal(await (await call('GET', '/v1/discover')).text(), before);
+  await Promise.all(pending);
+  assert.equal(calls.length, n);
 });

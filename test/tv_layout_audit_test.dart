@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,7 @@ import 'package:broken_iptv/presentation/screens/series/series_detail_screen.dar
 import 'package:broken_iptv/presentation/screens/settings/settings_screen.dart';
 import 'package:broken_iptv/presentation/screens/vod/vod_detail_screen.dart';
 import 'package:broken_iptv/presentation/screens/vod/vod_screen.dart';
+import 'package:broken_iptv/state/home_providers.dart';
 import 'package:broken_iptv/state/series_providers.dart';
 import 'package:broken_iptv/state/update_providers.dart';
 import 'package:broken_iptv/state/vod_providers.dart';
@@ -271,6 +273,59 @@ void main() {
       await _auditScreen(tester, const HomeScreen(),
           name: 'Home',
           overrides: [updateCheckProvider.overrideWith((ref) async => null)]);
+    });
+
+    testWidgets('home piena di consigli: tutto raggiungibile', (tester) async {
+      tester.view.physicalSize = _kFirestickPhysical;
+      tester.view.devicePixelRatio = _kFirestickDpr;
+      addTearDown(tester.view.reset);
+      final rows = [
+        for (var r = 0; r < 3; r++)
+          HomeRow(title: 'Riga $r', cards: [
+            for (var i = 0; i < 12; i++)
+              HomeCard(isSeries: r.isOdd, id: '$r-$i', title: 'Titolo $r $i'),
+          ]),
+      ];
+      await _auditScreen(tester, const HomeScreen(), name: 'Home piena', overrides: [
+        updateCheckProvider.overrideWith((ref) async => null),
+        homeRowsProvider.overrideWith((ref) async => rows),
+      ]);
+      // Col telecomando: giù riga per riga fino in fondo, e a destra dentro una riga.
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      String? focused() {
+        final c = FocusManager.instance.primaryFocus?.context;
+        if (c == null) return null;
+        final texts = find.descendant(
+            of: find.byElementPredicate((e) => e == c), matching: find.byType(Text));
+        return texts.evaluate().isEmpty ? null : (texts.evaluate().last.widget as Text).data;
+      }
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          updateCheckProvider.overrideWith((ref) async => null),
+          homeRowsProvider.overrideWith((ref) async => rows),
+        ],
+        child: _shell(const HomeScreen()),
+      ));
+      await _settle(tester);
+      expect(focused(), 'TV');
+      await press(LogicalKeyboardKey.arrowDown);
+      expect(focused(), 'Titolo 0 0');
+      for (var i = 0; i < 11; i++) {
+        await press(LogicalKeyboardKey.arrowRight);
+      }
+      expect(focused(), 'Titolo 0 11');
+      await press(LogicalKeyboardKey.arrowDown);
+      expect(focused(), startsWith('Titolo 1'));
+      await press(LogicalKeyboardKey.arrowDown);
+      expect(focused(), startsWith('Titolo 2'));
+      await press(LogicalKeyboardKey.arrowDown);
+      expect(focused(), 'Aggiorna lista');
     });
 
     testWidgets('impostazioni', (tester) async {

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -54,6 +55,41 @@ void main() {
     expect(updateFromJson(const {'build': 'x'}, 1), isNull);
     // build present but the platform artifact URL missing.
     expect(updateFromJson(const {'build': 9}, 1, isWindows: false), isNull);
+  });
+
+  group('impronta del file', () {
+    // sha256 di "buono"
+    const hash = '91f5402398bd564c3e298af0180afa95df26c7be2519e121ae4bcfa9f9cbec4a';
+    Future<bool> download(String body, String? expected) async {
+      final dir = Directory.systemTemp.createTempSync('update');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}${Platform.pathSeparator}app.apk';
+      final service = UpdateService(
+        dio: Dio()
+          ..httpClientAdapter = _FakeAdapter((_) => ResponseBody.fromString(body, 200)),
+      );
+      final info = UpdateInfo(
+          build: 9, version: '9', notes: '', downloadUrl: 'https://x/a', sha256: expected);
+      try {
+        await service.download(info, path);
+        return true;
+      } on UpdateMismatchException {
+        expect(File(path).existsSync(), isFalse, reason: 'non deve restare lì da aprire');
+        return false;
+      }
+    }
+
+    test('passa solo il file pubblicato', () async {
+      expect(await download('buono', hash), isTrue);
+      expect(await download('manomesso', hash), isFalse);
+      expect(await download('buono', null), isFalse);
+    });
+
+    test('si legge quella della piattaforma, e solo se è un\'impronta', () {
+      final j = {...json(5), 'apkSha256': hash.toUpperCase(), 'exeSha256': 'boh'};
+      expect(updateFromJson(j, 1, isWindows: false)!.sha256, hash);
+      expect(updateFromJson(j, 1, isWindows: true)!.sha256, isNull);
+    });
   });
 
   group('check() over the wire', () {

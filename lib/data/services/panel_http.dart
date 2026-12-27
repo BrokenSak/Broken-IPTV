@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import '../../core/off_thread.dart';
+
 /// User-Agent sent to panels for API/playlist calls. Many Xtream panels
 /// filter out unknown agents (Dart's default is "Dart/x.x (dart:io)") while
 /// accepting the ones mainstream IPTV players send; okhttp is the HTTP stack
@@ -58,6 +60,11 @@ dynamic decodePanelJson(dynamic data) {
   }
   return null;
 }
+
+/// [decodePanelJson] senza fermare l'interfaccia: un catalogo vero pesa decine
+/// di MB e decodificarlo lì si vede come uno scatto.
+Future<dynamic> decodePanelJsonAsync(dynamic data) async =>
+    data is String ? offThread(data.length, () => decodePanelJson(data)) : data;
 
 /// Returns the response as a List, tolerating panels whose PHP emits a JSON
 /// object with numeric keys ({"0": {...}, "1": {...}} — what json_encode does

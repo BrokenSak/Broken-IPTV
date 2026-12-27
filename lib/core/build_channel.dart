@@ -13,12 +13,11 @@ const bool kIsBeta = bool.fromEnvironment('BETA');
 /// Come si chiama questa copia quando bisogna dirlo a schermo.
 const String kChannelLabel = kIsBeta ? 'PROVA' : '';
 
-/// Le due copie **non devono mescolare i dati**: playlist, codice del
-/// dispositivo, preferiti e progressi sono cose diverse.
+/// Le due copie **non devono mescolare i dati**: playlist, codice di
+/// sincronizzazione, preferiti e progressi sono cose diverse.
 ///
 /// Su Android arriva gratis (pacchetto diverso = cartella diversa). Su Windows
-/// no: Hive scrive nella cartella Documenti dell'utente, che è la stessa per
-/// tutti e due — senza questo sottolivello la copia di prova aprirebbe i box
+/// no: la cartella dei dati è la stessa per tutti e due — senza questo sottolivello la copia di prova aprirebbe i box
 /// della copia vera e ci scriverebbe dentro.
 const String? kDataSubdirectory = kIsBeta ? 'Broken IPTV Prova' : null;
 

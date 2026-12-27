@@ -49,7 +49,7 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
       final path = '${dir.path}${Platform.pathSeparator}BrokenIPTV-update.$ext';
 
       await ref.read(updateServiceProvider).download(
-        info.downloadUrl,
+        info,
         path,
         onProgress: (p) => state = UpdateDownloadState(downloading: true, progress: p),
       );
@@ -66,6 +66,10 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
         await OpenFilex.open(path);
         state = const UpdateDownloadState();
       }
+    } on UpdateMismatchException {
+      state = const UpdateDownloadState(
+        error: 'Il file scaricato non è quello pubblicato: non lo installo.',
+      );
     } catch (_) {
       state = const UpdateDownloadState(error: 'Aggiornamento non riuscito. Riprova.');
     }

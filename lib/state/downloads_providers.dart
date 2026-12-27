@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/download_item.dart';
 import '../data/repositories/downloads_repository.dart';
 import '../data/services/download_service.dart';
+import 'live_providers.dart';
+import 'resume.dart';
 
 final downloadServiceProvider = Provider<DownloadService>((ref) => DownloadService());
 final downloadsRepositoryProvider =
@@ -114,8 +116,11 @@ class DownloadsNotifier extends Notifier<List<DownloadItem>> {
     var lastReceived = 0;
     var lastTotal = 0;
     try {
+      // L'indirizzo salvato può essere di prima di una modifica alla playlist.
+      final source = await ref.read(xtreamSessionProvider.future).catchError((_) => null);
       await service.download(
-        url: item.remoteUrl,
+        url: currentStreamUrl(source,
+            stored: item.remoteUrl, vodId: item.vodId, episodeId: item.episodeId),
         savePath: path,
         cancelToken: token,
         onProgress: (received, total) {

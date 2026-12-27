@@ -1,4 +1,4 @@
-# Backend di sincronizzazione (Cloudflare Worker + D1)
+# Backend (Cloudflare Worker + D1): sincronizzazione e consigli
 
 Tiene allineati **preferiti** e **"Continua a guardare"** tra telefono, TV e PC.
 Non c'è niente da gestire: nessun pannello, nessun account, nessun codice da
@@ -29,6 +29,26 @@ curl https://broken-iptv-sync.<tuo-sottodominio>.workers.dev/health
 
 L'indirizzo va in `kDefaultSyncEndpoint` (`lib/state/sync_providers.dart`).
 `wrangler.toml` è gitignorato: l'id è legato al tuo account.
+
+## Consigli della Home (facoltativi)
+
+L'app chiede qui l'elenco di tendenze, novità e classifiche, che il Worker prende
+da [TMDB](https://www.themoviedb.org) due volte al giorno. Senza chiave la Home
+funziona lo stesso, coi soli dati della playlist.
+
+1. Crea un account su TMDB e, in *Impostazioni → API*, copia il **token di accesso
+   in lettura** (quello lungo).
+2. Salvalo come secret, mai nel repo:
+
+   ```bash
+   npx wrangler secret put TMDB_TOKEN
+   ```
+
+3. Controlla: `curl https://<il-tuo-worker>.workers.dev/v1/discover`
+
+L'uso gratuito di TMDB è **solo non commerciale** e chiede di citarli: la frase è
+in Impostazioni → Crediti; le loro regole chiedono anche il logo, da scaricare dal
+sito TMDB.
 
 ## Aggiornare dalla versione col pannello
 
@@ -66,6 +86,7 @@ Finché convivono, un dispositivo vecchio e uno nuovo **non si vedono** fra loro
 | DELETE | `/v2/blob/<id>`  | dimentica il blob                                               |
 | GET    | `/v1/blob/<cod>` | vecchio formato, solo per i codici già esistenti                |
 | PUT    | `/v1/blob/<cod>` | come sopra; `410` per un codice che non c'era                   |
+| GET    | `/v1/discover`   | i consigli della Home, `404` se non configurati                 |
 | GET    | `/health`        | `{"ok":true}`                                                   |
 
 ## Note

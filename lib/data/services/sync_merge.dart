@@ -12,6 +12,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import '../../core/stable_hash.dart';
+
 const kSyncSchemaVersion = 1;
 
 /// How long a removal is remembered. A tombstone is what stops a deleted
@@ -140,7 +142,7 @@ Map<String, SyncEntry> _mergeSection(
 /// upload?" without comparing the whole thing (and to skip the upload
 /// entirely when nothing changed — free-tier writes are the scarce resource).
 /// Key order never affects it.
-String syncFingerprint(SyncBlob blob) => _fnv1a64(_canonicalJson(blob.toJson()));
+String syncFingerprint(SyncBlob blob) => stableHash(_canonicalJson(blob.toJson()));
 
 /// JSON with map keys sorted, so two equal blobs always produce one string.
 String _canonicalJson(Object? value) {
@@ -151,18 +153,6 @@ String _canonicalJson(Object? value) {
   }
   if (value is List) return '[${value.map(_canonicalJson).join(',')}]';
   return jsonEncode(value);
-}
-
-String _fnv1a64(String s) {
-  // 64-bit FNV-1a: no crypto dependency needed — this only has to detect
-  // change, not resist an attacker.
-  var hash = 0xcbf29ce484222325;
-  const prime = 0x100000001b3;
-  for (final byte in utf8.encode(s)) {
-    hash ^= byte;
-    hash = hash * prime; // wraps at 64 bits, which is what we want
-  }
-  return hash.toUnsigned(64).toRadixString(16).padLeft(16, '0');
 }
 
 /// A fresh sync code. This is the only secret protecting the data, so it comes

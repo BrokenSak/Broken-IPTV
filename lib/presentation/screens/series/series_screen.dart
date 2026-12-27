@@ -11,6 +11,7 @@ import '../../../data/models/series_item.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart' show xtreamSessionProvider;
 import '../../../state/adult_gate.dart';
+import '../../../state/resume.dart';
 import '../../../state/series_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/poster_image.dart';
@@ -192,20 +193,7 @@ class _SeriesContinue extends ConsumerWidget {
             FavoriteItem(type: FavoriteType.series, id: p.seriesId!, name: p.name, imageUrl: p.imageUrl),
             () => ref.read(watchProgressProvider.notifier).removeSeries(p.seriesId!),
           ),
-          onTap: () => context.push(
-            Uri(path: '/player', queryParameters: {
-              'url': p.url,
-              'name': p.episodeLabel ?? p.name,
-              'seriesId': p.seriesId!,
-              'episodeId': p.episodeId!,
-              'epLabel': p.episodeLabel ?? '',
-              if (p.imageUrl != null) 'poster': p.imageUrl!,
-              // Only a genuinely resumable point. Sending a finished episode's
-              // position asked the player to seek past the end; it declined and
-              // started at zero — "riprende sempre dall'inizio".
-              if (p.resumable) 'resume': '${p.positionMs}',
-            }).toString(),
-          ),
+          onTap: () => openResume(context, ref, p),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

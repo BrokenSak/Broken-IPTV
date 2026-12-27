@@ -2,7 +2,7 @@
  * Broken IPTV — backend di sincronizzazione.
  *
  * Tiene un blob per codice di sincronizzazione (preferiti + "Continua a
- * guardare") e nient'altro: niente pannello, niente account, niente codici da
+ * guardare") e l'elenco dei consigli della Home: niente pannello, niente account, niente codici da
  * abilitare. Il blob arriva **già cifrato** dal dispositivo; qui non passano né
  * il codice né la chiave, quindi il server non può leggere cosa conserva.
  *
@@ -13,11 +13,14 @@
  *   DELETE /v2/blob/<id>  -> lo dimentica
  *   GET/PUT /v1/blob/<codice> -> vecchio formato, solo per i codici che
  *                            esistono già (vedi [legacy])
+ *   GET    /v1/discover   -> i consigli della Home (vedi discover.js)
  *   GET    /health        -> {"ok":true}
  *
  * `<id>` sono 64 cifre esadecimali derivate dal codice (vedi
  * lib/data/services/sync_crypto.dart).
  */
+
+import { readDiscover, refreshDiscover } from './discover.js';
 
 const ID_RE = /^[0-9a-f]{64}$/;
 const CODE_RE = /^[A-Z0-9]{12}$/;
@@ -72,13 +75,14 @@ function parseJson(raw) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     if (pathname === '/health') return json({ ok: true });
 
     const v2 = /^\/v2\/blob\/([^/]+)$/.exec(pathname);
     const v1 = /^\/v1\/blob\/([^/]+)$/.exec(pathname);
-    if (!v2 && !v1) return json({ error: 'not_found' }, 404);
+    const discover = pathname === '/v1/discover';
+    if (!v2 && !v1 && !discover) return json({ error: 'not_found' }, 404);
 
     // Il servizio è aperto: il freno per indirizzo è ciò che impedisce a uno
     // solo di consumare il piano gratuito di tutti.
@@ -88,11 +92,24 @@ export default {
       if (!success) return json({ error: 'too_many_requests' }, 429, { 'retry-after': '60' });
     }
 
+    if (discover) {
+      if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+      const data = await readDiscover(env, ctx);
+      if (!data) return json({ error: 'not_available' }, 404);
+      return new Response(data, {
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'public, max-age=3600',
+        },
+      });
+    }
+
     return v2 ? blob(request, env, v2[1]) : legacy(request, env, v1[1]);
   },
 
-  /** Pulizia periodica (vedi `[triggers]` in wrangler.toml). */
+  /** Consigli e pulizia, ogni giorno (vedi `[triggers]` in wrangler.toml). */
   async scheduled(_event, env) {
+    await refreshDiscover(env);
     const before = Date.now() - KEEP_MS;
     await env.DB.batch([
       env.DB.prepare('DELETE FROM sync_blobs WHERE updated_at < ?').bind(before),

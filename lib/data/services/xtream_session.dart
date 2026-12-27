@@ -97,6 +97,7 @@ class XtreamSession implements ContentSource {
 
   /// Drops this profile's cached catalogs ("Aggiorna lista" calls this so the
   /// refresh really hits the panel).
+  @override
   Future<void> clearCatalogCache() async {
     await _cache?.clearPrefix('$host|$username|');
   }
@@ -131,7 +132,7 @@ class XtreamSession implements ContentSource {
     // seconds per catalog call; see CatalogCache).
     if (cacheable) {
       final hit = await cache.fresh(cacheKey, maxAge: ttl);
-      if (hit != null) return decodePanelJson(hit);
+      if (hit != null) return await decodePanelJsonAsync(hit);
     }
 
     dynamic body;
@@ -162,12 +163,12 @@ class XtreamSession implements ContentSource {
       // instead of an empty catalog / error screen.
       if (cacheable) {
         final stale = await cache.anyAge(cacheKey);
-        if (stale != null) return decodePanelJson(stale);
+        if (stale != null) return await decodePanelJsonAsync(stale);
       }
       throw XtreamSessionException(messageForDioError(e));
     }
 
-    final decoded = decodePanelJson(body);
+    final decoded = await decodePanelJsonAsync(body);
     if (cacheable) {
       if (body is String && _persistable(action, decoded)) {
         await cache.put(cacheKey, body);
@@ -175,7 +176,7 @@ class XtreamSession implements ContentSource {
         // Invalid response (block page, connection-limit error): prefer the
         // stale cached copy over surfacing an error.
         final stale = await cache.anyAge(cacheKey);
-        if (stale != null) return decodePanelJson(stale);
+        if (stale != null) return await decodePanelJsonAsync(stale);
       }
     }
     return decoded;
@@ -397,17 +398,6 @@ class XtreamSession implements ContentSource {
   @override
   String liveStreamUrl(String streamId, {String ext = 'ts'}) {
     return '$host/live/$username/$password/$streamId.$ext';
-  }
-
-  /// Xtream Codes catch-up/timeshift URL. Format and availability vary
-  /// between panels — only usable when the channel reports `tv_archive`.
-  @override
-  String timeshiftUrl(String streamId, DateTime start, Duration duration, {String ext = 'ts'}) {
-    final durationMinutes = duration.inMinutes.clamp(1, 1 << 30);
-    String two(int n) => n.toString().padLeft(2, '0');
-    final startToken =
-        '${start.year}-${two(start.month)}-${two(start.day)}:${two(start.hour)}-${two(start.minute)}';
-    return '$host/timeshift/$username/$password/$durationMinutes/$startToken/$streamId.$ext';
   }
 }
 

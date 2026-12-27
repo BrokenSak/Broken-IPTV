@@ -1,267 +1,160 @@
-import 'dart:convert';
-
 import 'package:dio/dio.dart';
 
+import '../../core/off_thread.dart';
 import '../models/channel.dart';
 import '../models/epg_program.dart';
 import '../models/series_item.dart';
 import '../models/vod_item.dart';
 import '../models/xtream_category.dart';
+import 'catalog_cache.dart';
 import 'content_source.dart';
 import 'epg_store.dart';
+import 'm3u_parser.dart';
 import 'panel_http.dart';
 
 /// A [ContentSource] backed by a plain **M3U** playlist plus an optional
-/// **XMLTV** EPG. Live channels and movies are parsed from the M3U (grouped by
-/// `group-title`); the M3U entry URL *is* the stream URL. Series are not
-/// modelled by flat M3U playlists, so that section stays empty.
-///
-/// The playlist is fetched and parsed once, lazily, via [ensureLoaded].
+/// **XMLTV** EPG (see [parseM3u] for how entries become channels, movies and
+/// series). The playlist is cached on disk like the Xtream catalogs; the guide
+/// loads on its own, so the channels never wait for it.
 class M3uSource implements ContentSource {
-  M3uSource({required this.m3uUrl, this.epgUrl, Dio? dio})
-      : _dio = dio ??
+  M3uSource({
+    required this.m3uUrl,
+    Dio? dio,
+    this._cache, // exposed to callers as `cache:`
+    this._epgStore, // exposed to callers as `epgStore:`
+  }) : _dio = dio ??
             createPanelDio(
               connectTimeout: const Duration(seconds: 15),
               receiveTimeout: const Duration(seconds: 60),
             );
 
   final String m3uUrl;
-  final String? epgUrl;
   final Dio _dio;
+  final CatalogCache? _cache;
+  final EpgStore? _epgStore;
 
-  bool _loaded = false;
+  Future<M3uPlaylist>? _playlist;
 
-  final List<XtreamCategory> _liveCategories = [];
-  final Map<String, List<Channel>> _channelsByCat = {};
-  final List<Channel> _allChannels = [];
-  final Map<String, String> _channelUrl = {};
+  /// L'indirizzo contiene le credenziali: nella chiave ne va solo l'impronta.
+  late final String _cacheKey = m3uCacheKey(m3uUrl);
 
-  final List<XtreamCategory> _vodCategories = [];
-  final Map<String, List<VodItem>> _vodByCat = {};
-  final List<VodItem> _allVod = [];
-  final Map<String, String> _vodUrl = {};
-  final Map<String, VodItem> _vodById = {};
-  final Map<String, String> _vodContainerById = {};
+  /// Fetches and parses the playlist (single-flight; a failure is retried).
+  Future<M3uPlaylist> ensureLoaded() => _playlist ??= _load().onError((Object e, st) {
+        _playlist = null;
+        return Future.error(e, st);
+      });
 
-  // XMLTV programmes keyed by channel id (tvg-id).
-  final Map<String, List<EpgProgram>> _epgByChannel = {};
-
-  /// Fetches and parses the playlist (and EPG) exactly once.
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
-    await _loadM3u();
-    // EPG is best-effort: a failure here must not break the catalog.
+  Future<M3uPlaylist> _load() async {
+    final fresh = await _cache?.fresh(_cacheKey);
+    if (fresh != null) return _parse(fresh);
     try {
-      await _loadEpg();
-    } catch (_) {}
-    _loaded = true;
-  }
-
-  Future<void> _loadM3u() async {
-    final resp = await _dio.get<String>(
-      m3uUrl,
-      options: Options(responseType: ResponseType.plain),
-    );
-    final text = resp.data ?? '';
-    final lines = const LineSplitter().convert(text);
-
-    var liveIndex = 0;
-    var vodIndex = 0;
-    String? pendingExtInf;
-
-    for (final raw in lines) {
-      final line = raw.trim();
-      if (line.isEmpty) continue;
-      if (line.startsWith('#EXTM3U')) continue;
-      if (line.startsWith('#EXTINF')) {
-        pendingExtInf = line;
-        continue;
+      final resp = await _dio.get<String>(
+        m3uUrl,
+        options: Options(responseType: ResponseType.plain),
+      );
+      final text = resp.data ?? '';
+      // Una pagina d'errore non deve prendere il posto della lista buona.
+      if (!text.contains('#EXTINF')) {
+        throw Exception('Il link non contiene una playlist M3U.');
       }
-      if (line.startsWith('#')) continue; // other directives
-      if (pendingExtInf == null) continue;
-
-      final info = _parseExtInf(pendingExtInf);
-      pendingExtInf = null;
-      final url = line;
-
-      final group = info.group.isNotEmpty ? info.group : 'Senza categoria';
-      if (_isVodUrl(url)) {
-        final id = 'm3u_vod_$vodIndex';
-        vodIndex++;
-        final item = VodItem(
-          streamId: id,
-          name: info.name,
-          categoryId: group,
-          posterUrl: info.logo,
-        );
-        _vodById[id] = item;
-        _vodUrl[id] = url;
-        _vodContainerById[id] = _extensionOf(url);
-        _allVod.add(item);
-        (_vodByCat[group] ??= []).add(item);
-      } else {
-        // Prefer the EPG id (tvg-id) as the stream id so short-EPG lookups work.
-        final id = info.tvgId?.isNotEmpty == true ? info.tvgId! : 'm3u_ch_$liveIndex';
-        liveIndex++;
-        final channel = Channel(
-          streamId: id,
-          name: info.name,
-          categoryId: group,
-          logoUrl: info.logo,
-          epgChannelId: info.tvgId,
-        );
-        _channelUrl[id] = url;
-        _allChannels.add(channel);
-        (_channelsByCat[group] ??= []).add(channel);
-      }
+      final playlist = await _parse(text);
+      await _cache?.put(_cacheKey, text);
+      return playlist;
+    } catch (_) {
+      final stale = await _cache?.anyAge(_cacheKey);
+      if (stale != null) return _parse(stale);
+      rethrow;
     }
-
-    _liveCategories
-      ..clear()
-      ..addAll(_channelsByCat.keys.map((g) => XtreamCategory(id: g, name: g)));
-    _vodCategories
-      ..clear()
-      ..addAll(_vodByCat.keys.map((g) => XtreamCategory(id: g, name: g)));
   }
 
-  static bool _isVodUrl(String url) {
-    final lower = url.toLowerCase();
-    if (lower.contains('/movie/') || lower.contains('/series/')) return true;
-    final noQuery = lower.split('?').first;
-    return RegExp(r'\.(mp4|mkv|avi|m4v|mov|flv)$').hasMatch(noQuery);
-  }
+  static Future<M3uPlaylist> _parse(String text) =>
+      offThread(text.length, () => parseM3u(text));
 
-  static String _extensionOf(String url) {
-    final noQuery = url.split('?').first;
-    final dot = noQuery.lastIndexOf('.');
-    if (dot < 0 || dot < noQuery.length - 5) return 'mp4';
-    final ext = noQuery.substring(dot + 1);
-    return ext.isEmpty ? 'mp4' : ext;
-  }
+  @override
+  Future<void> clearCatalogCache() async => _cache?.clearPrefix(_cacheKey);
 
-  static _ExtInf _parseExtInf(String line) {
-    String? attr(String key) {
-      final m = RegExp('$key="([^"]*)"').firstMatch(line);
-      return m?.group(1);
-    }
-
-    // Display name is everything after the last comma.
-    final comma = line.lastIndexOf(',');
-    final name = comma >= 0 ? line.substring(comma + 1).trim() : 'Canale';
-    return _ExtInf(
-      name: name.isEmpty ? 'Canale' : name,
-      tvgId: attr('tvg-id'),
-      logo: attr('tvg-logo'),
-      group: attr('group-title') ?? '',
-    );
-  }
-
-  Future<void> _loadEpg() async {
-    final url = epgUrl;
-    if (url == null || url.trim().isEmpty) return;
-
-    final resp = await _dio.get<List<int>>(
-      url,
-      options: Options(responseType: ResponseType.bytes),
-    );
-    final bytes = resp.data ?? const [];
-    if (bytes.isEmpty) return;
-
-    // Only keep programmes for channels present in the playlist (the shared
-    // parser already bounds the time window to now-6h … now+36h).
-    final wantIds = _allChannels
-        .map((c) => c.epgChannelId)
-        .whereType<String>()
-        .toSet();
-    if (wantIds.isEmpty) return;
-
-    _epgByChannel
-      ..clear()
-      ..addAll(parseXmltvBytes(bytes, onlyChannels: wantIds));
-  }
+  static List<XtreamCategory> _categories(Iterable<String> groups) =>
+      [for (final g in groups.toSet()) XtreamCategory(id: g, name: g)];
 
   // ---- ContentSource ----
 
   @override
-  Future<List<XtreamCategory>> getLiveCategories() async {
-    await ensureLoaded();
-    return List.unmodifiable(_liveCategories);
-  }
+  Future<List<XtreamCategory>> getLiveCategories() async =>
+      _categories((await ensureLoaded()).channels.map((c) => c.categoryId));
 
   @override
-  Future<List<Channel>> getLiveStreams({String? categoryId}) async {
-    await ensureLoaded();
-    if (categoryId == null) return List.unmodifiable(_allChannels);
-    return List.unmodifiable(_channelsByCat[categoryId] ?? const []);
-  }
+  Future<List<Channel>> getLiveStreams({String? categoryId}) async => [
+        for (final c in (await ensureLoaded()).channels)
+          if (categoryId == null || c.categoryId == categoryId) c,
+      ];
 
   @override
   Future<List<EpgProgram>> getShortEpg(String streamId, {int limit = 20}) async {
-    await ensureLoaded();
-    final all = _epgByChannel[streamId];
-    if (all == null || all.isEmpty) return const [];
-    // Return the currently-airing programme plus the next few.
-    final now = DateTime.now();
-    final upcoming = all.where((p) => p.end.isAfter(now)).take(limit).toList();
-    return upcoming.isNotEmpty ? upcoming : all.take(limit).toList();
+    final store = _epgStore;
+    if (store == null) return const [];
+    final playlist = await ensureLoaded();
+    final epgId = playlist.channels
+        .where((c) => c.streamId == streamId)
+        .firstOrNull
+        ?.epgChannelId;
+    if (epgId == null || !await store.ensureLoaded()) return const [];
+    return store.programsFor(epgId, limit: limit) ?? const [];
   }
 
-  @override
-  String liveStreamUrl(String streamId, {String ext = 'ts'}) {
-    // The M3U entry URL is the stream URL; ext is ignored.
-    return _channelUrl[streamId] ?? '';
-  }
+  /// Gli indirizzi si chiedono in modo sincrono, a playlist già caricata: chi
+  /// costruisce questa sorgente aspetta [ensureLoaded].
+  Map<String, String> _urls = const {};
+
+  Future<void> load() async => _urls = (await ensureLoaded()).urls;
 
   @override
-  String timeshiftUrl(String streamId, DateTime start, Duration duration, {String ext = 'ts'}) {
-    // Catch-up is not available for generic M3U playlists.
-    return _channelUrl[streamId] ?? '';
-  }
+  String liveStreamUrl(String streamId, {String ext = 'ts'}) => _urls[streamId] ?? '';
 
   @override
-  Future<List<XtreamCategory>> getVodCategories() async {
-    await ensureLoaded();
-    return List.unmodifiable(_vodCategories);
-  }
+  Future<List<XtreamCategory>> getVodCategories() async =>
+      _categories((await ensureLoaded()).movies.map((m) => m.categoryId));
 
   @override
-  Future<List<VodItem>> getVodStreams({String? categoryId}) async {
-    await ensureLoaded();
-    if (categoryId == null) return List.unmodifiable(_allVod);
-    return List.unmodifiable(_vodByCat[categoryId] ?? const []);
-  }
+  Future<List<VodItem>> getVodStreams({String? categoryId}) async => [
+        for (final m in (await ensureLoaded()).movies)
+          if (categoryId == null || m.categoryId == categoryId) m,
+      ];
 
   @override
   Future<VodDetail> getVodInfo(String vodId) async {
-    await ensureLoaded();
-    final item = _vodById[vodId];
+    final item =
+        (await ensureLoaded()).movies.where((m) => m.streamId == vodId).firstOrNull;
     return VodDetail(
       streamId: vodId,
       name: item?.name ?? 'Film',
       posterUrl: item?.posterUrl,
-      containerExtension: _vodContainerById[vodId] ?? 'mp4',
+      containerExtension: item?.containerExtension ?? 'mp4',
     );
   }
 
   @override
-  String vodStreamUrl(String streamId, String containerExtension) {
-    return _vodUrl[streamId] ?? '';
-  }
-
-  // Series are not supported for flat M3U playlists.
-  @override
-  Future<List<XtreamCategory>> getSeriesCategories() async => const [];
+  String vodStreamUrl(String streamId, String containerExtension) => _urls[streamId] ?? '';
 
   @override
-  Future<List<SeriesItem>> getSeries({String? categoryId}) async => const [];
+  Future<List<XtreamCategory>> getSeriesCategories() async =>
+      _categories((await ensureLoaded()).seriesItems.map((s) => s.categoryId));
+
+  @override
+  Future<List<SeriesItem>> getSeries({String? categoryId}) async => [
+        for (final s in (await ensureLoaded()).seriesItems)
+          if (categoryId == null || s.categoryId == categoryId) s,
+      ];
 
   @override
   Future<SeriesDetail> getSeriesInfo(String seriesId) async {
-    throw Exception('Le serie non sono disponibili per le playlist M3U.');
+    final detail = (await ensureLoaded()).series[seriesId];
+    if (detail == null) throw Exception('Questa serie non è più nella playlist.');
+    return detail;
   }
 
   @override
-  String seriesEpisodeUrl(String episodeId, String containerExtension) => '';
+  String seriesEpisodeUrl(String episodeId, String containerExtension) =>
+      _urls[episodeId] ?? '';
 
   @override
   Future<DateTime?> getExpiryDate() async => null;
@@ -274,12 +167,4 @@ class M3uSource implements ContentSource {
       serverUrl: Uri.tryParse(m3uUrl)?.host ?? m3uUrl,
     );
   }
-}
-
-class _ExtInf {
-  const _ExtInf({required this.name, required this.tvgId, required this.logo, required this.group});
-  final String name;
-  final String? tvgId;
-  final String? logo;
-  final String group;
 }

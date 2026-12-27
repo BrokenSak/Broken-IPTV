@@ -11,6 +11,7 @@ import '../../../core/download_support.dart';
 import '../../../core/fullscreen.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../state/catalog_refresh.dart';
+import '../../../state/home_providers.dart';
 import '../../../state/live_providers.dart'
     show expiryDateProvider, liveCategoriesProvider;
 import '../../../state/series_providers.dart' show seriesCategoriesProvider;
@@ -20,6 +21,7 @@ import '../../common/update_banner.dart';
 import '../../common/app_logo.dart';
 import '../../common/refresh_blocker.dart';
 import '../../common/tv_focusable.dart';
+import 'home_rows.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -115,68 +117,87 @@ class HomeScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          // Size tiles to the available space so three always fit, whatever
-          // the window/screen size.
-          final w = constraints.maxWidth;
-          final h = constraints.maxHeight;
-          final horizontalPadding = (w * 0.04).clamp(12.0, 48.0);
-          final gap = (w * 0.02).clamp(8.0, 24.0);
-          final usableW = w - horizontalPadding * 2 - gap * 2;
-          final tileW = usableW / 3;
-          final tileH = (h * 0.62).clamp(120.0, tileW * 1.25);
-
-          return Column(
-            children: [
-              const UpdateBanner(),
-              Expanded(
-                child: Center(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        _HomeTile(
-                          label: 'TV',
-                          icon: Icons.live_tv,
-                          width: tileW,
-                          height: tileH,
-                          // D-pad: land on TV when the home opens.
-                          autofocus: true,
-                          onTap: () => context.push('/live'),
-                        ),
-                        SizedBox(width: gap),
-                        _HomeTile(
-                          label: 'Serie',
-                          icon: Icons.video_library_outlined,
-                          width: tileW,
-                          height: tileH,
-                          onTap: () => context.push('/series'),
-                        ),
-                        SizedBox(width: gap),
-                        _HomeTile(
-                          label: 'Film',
-                          icon: Icons.movie_outlined,
-                          width: tileW,
-                          height: tileH,
-                          onTap: () => context.push('/vod'),
-                        ),
-                      ],
+      body: Column(
+        children: [
+          const UpdateBanner(),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // Le tre porte in cima, abbastanza basse da far vedere che sotto
+                // c'è altro.
+                final tileHeight = (constraints.maxHeight * 0.24).clamp(72.0, 150.0);
+                return ListView(
+                  padding: const EdgeInsets.only(bottom: 20),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                      child: Row(
+                        children: [
+                          _HomeTile(
+                            label: 'TV',
+                            icon: Icons.live_tv,
+                            height: tileHeight,
+                            // D-pad: land on TV when the home opens.
+                            autofocus: true,
+                            onTap: () => context.push('/live'),
+                          ),
+                          const SizedBox(width: 14),
+                          _HomeTile(
+                            label: 'Film',
+                            icon: Icons.movie_outlined,
+                            height: tileHeight,
+                            onTap: () => context.push('/vod'),
+                          ),
+                          const SizedBox(width: 14),
+                          _HomeTile(
+                            label: 'Serie',
+                            icon: Icons.video_library_outlined,
+                            height: tileHeight,
+                            onTap: () => context.push('/series'),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ),
-              ),
-              const _ExpiryLine(),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 20, top: 8),
-                child: _RefreshButton(),
-              ),
-            ],
-          );
-        },
-        ),
+                    const ContinueRow(),
+                    const _Recommendations(),
+                    const SizedBox(height: 16),
+                    const _ExpiryLine(),
+                    const SizedBox(height: 8),
+                    Center(child: _RefreshButton()),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
+      ),
+    );
+  }
+}
+
+class _Recommendations extends ConsumerWidget {
+  const _Recommendations();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final rows = ref.watch(homeRowsProvider);
+    final ready = rows.value ?? const <HomeRow>[];
+    if (ready.isEmpty) {
+      return rows.isLoading
+          ? const Padding(
+              padding: EdgeInsets.all(28),
+              child: Text(
+                'Preparo i consigli dalla tua lista…',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+            )
+          : const SizedBox(height: 28);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [for (final row in ready) RecommendationRow(row: row)],
     );
   }
 }
@@ -185,7 +206,6 @@ class _HomeTile extends StatelessWidget {
   const _HomeTile({
     required this.label,
     required this.icon,
-    required this.width,
     required this.height,
     required this.onTap,
     this.autofocus = false,
@@ -193,38 +213,43 @@ class _HomeTile extends StatelessWidget {
 
   final String label;
   final IconData icon;
-  final double width;
   final double height;
   final VoidCallback onTap;
   final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
-    final iconSize = (width * 0.22).clamp(28.0, 64.0);
-    final fontSize = (width * 0.12).clamp(16.0, 26.0);
-
-    return SizedBox(
-      width: width,
-      height: height,
-      child: TvFocusable(
-        borderRadius: 20,
-        autofocus: autofocus,
-        onTap: onTap,
-        child: Card(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: iconSize, color: Colors.white),
-              SizedBox(height: height * 0.06),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
+    return Expanded(
+      child: SizedBox(
+        height: height,
+        child: TvFocusable(
+          borderRadius: 20,
+          autofocus: autofocus,
+          onTap: onTap,
+          child: Card(
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 32, color: Colors.white),
+                      const SizedBox(height: 6),
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -254,6 +279,7 @@ class _ExpiryLine extends ConsumerWidget {
           padding: const EdgeInsets.only(top: 4),
           child: Text(
             'Abbonamento valido fino al ${formatExpiry(date)}',
+            textAlign: TextAlign.center,
             style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
           ),
         );

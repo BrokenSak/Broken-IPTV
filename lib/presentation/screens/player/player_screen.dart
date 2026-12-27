@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../../core/reconnect_policy.dart';
 import '../../../core/format.dart';
 import '../../../core/fullscreen.dart';
 import '../../../core/pip.dart';
@@ -25,6 +26,7 @@ import '../../../state/player_settings_providers.dart';
 import '../../../state/series_providers.dart';
 import '../../../state/sync_providers.dart';
 import '../../../state/watch_progress_providers.dart';
+import '../../common/tv_focusable.dart';
 
 /// Desktop-only software gain on top of the 0–100 UI volume: IPTV streams are
 /// often encoded quiet, so UI 100% maps to mpv 150 (the UI keeps its normal
@@ -137,7 +139,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   bool _subtitlesOn = false;
 
   // Playback resilience: auto-reconnect with a ts↔m3u8 fallback for live.
-  int _retry = 0;
+  final _reconnect = ReconnectPolicy();
   bool _reconnecting = false;
   String _liveExt = 'ts';
   Timer? _retryTimer;
@@ -168,6 +170,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// Focused on TV as soon as it appears (with the controls down), so OK
   /// presses it.
   final FocusNode _floatingActionNode = FocusNode(debugLabel: 'player.floating');
+  final _retryNode = FocusNode(debugLabel: 'player.retry');
   bool _floatingFocusRequested = false;
 
   /// How close to the end the credits button appears.
@@ -184,6 +187,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   bool _autoAudioApplied = false;
 
   int? _pendingResumeMs;
+
+  /// L'ultimo punto davvero raggiunto, null all'inizio di ogni contenuto.
+  int? _lastGoodMs;
   int _lastSavedMs = 0;
 
   // Cached at init so the final save in dispose() never touches `ref` (using
@@ -276,15 +282,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (mounted && h != _videoHeight) setState(() => _videoHeight = h);
       }),
       _player.stream.playing.listen((playing) {
-        // A successful (re)start clears the reconnect state.
-        if (playing) {
-          _retry = 0;
-          _reconnecting = false;
-        }
         if (mounted) setState(() => _playing = playing);
       }),
       _player.stream.position.listen((position) {
         if (mounted) setState(() => _position = position);
+        if (_reconnect.advanced(position) && _reconnecting && mounted) {
+          setState(() => _reconnecting = false);
+        }
+        // Dove si era davvero, per tornarci se lo stream cade.
+        if (_pendingResumeMs == null && position > Duration.zero) {
+          _lastGoodMs = position.inMilliseconds;
+        }
         _maybeSaveProgress();
       }),
       _player.stream.duration.listen((duration) {
@@ -391,34 +399,52 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// also alternate the container (.ts ↔ .m3u8) as a format fallback, since a
   /// panel may only serve one of them reliably.
   void _handlePlaybackError(String message) {
-    if (_retry >= 4) {
+    // Una caduta sola produce più righe d'errore: valgono un tentativo.
+    if (_retryTimer?.isActive ?? false) return;
+    final delay = _reconnect.next();
+    if (delay == null) {
       setState(() {
         _error = message;
         _reconnecting = false;
         _buffering = false;
       });
+      if (isTvMode()) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _isTopRoute) _retryNode.requestFocus();
+        });
+      }
       return;
     }
-    _retry++;
     setState(() {
       _error = null;
       _reconnecting = true;
       _buffering = true;
     });
-    _retryTimer?.cancel();
-    _retryTimer = Timer(Duration(milliseconds: 800 + 700 * _retry), () {
-      if (!mounted) return;
-      if (_isLive && _currentStreamId != null) {
-        // Flip format on odd attempts to try the other container.
-        if (_retry.isEven) _liveExt = _liveExt == 'ts' ? 'm3u8' : 'ts';
-        final url = _liveUrl(_currentStreamId!, _liveExt);
-        if (url != null) {
-          _open(url);
-          return;
-        }
+    _retryTimer = Timer(delay, _reopen);
+  }
+
+  void _retryNow() {
+    _reconnect.reset();
+    setState(() => _reconnecting = true);
+    _reopen();
+    _refocusPrimary();
+  }
+
+  /// Riapre quello che si stava guardando, dallo stesso punto.
+  void _reopen() {
+    if (!mounted) return;
+    if (_isLive && _currentStreamId != null) {
+      if (_reconnect.tryOtherFormat) _liveExt = _liveExt == 'ts' ? 'm3u8' : 'ts';
+      final url = _liveUrl(_currentStreamId!, _liveExt);
+      if (url != null && url.isNotEmpty) {
+        _open(url);
+        return;
       }
-      _open(_currentUrl);
-    });
+    }
+    // ⚠️ Senza, il film ripartiva da zero e dopo dieci secondi quello zero
+    // finiva salvato sopra il punto vero.
+    if (!_isLive) _pendingResumeMs ??= _lastGoodMs;
+    _open(_currentUrl);
   }
 
   String? _liveUrl(String streamId, String ext) {
@@ -434,9 +460,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _currentStreamId = streamId;
       _title = name;
       _liveExt = 'ts';
-      _retry = 0;
       _reconnecting = false;
     });
+    _retryTimer?.cancel();
+    _reconnect.reset();
     _open(url);
     _poke();
     _refocusPrimary();
@@ -465,6 +492,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   void _maybeSaveProgress({bool force = false}) {
     if (_isLive || (!_isVod && !_isSeries)) return;
+    // In attesa di tornare al punto giusto: la posizione di adesso non conta.
+    if (_pendingResumeMs != null) return;
     final pos = _position.inMilliseconds;
     final dur = _duration.inMilliseconds;
     if (dur <= 0) return;
@@ -617,6 +646,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _restartTimer?.cancel();
     _primaryControlNode.dispose();
     _floatingActionNode.dispose();
+    _retryNode.dispose();
     _rootNode.dispose();
     for (final s in _subscriptions) {
       s.cancel();
@@ -686,7 +716,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _controlsVisible || !_isTopRoute) return;
       if (_channelListOpen || _episodeListOpen) return;
-      if (_floatingActionNode.hasFocus) return;
+      if (_floatingActionNode.hasFocus || _retryNode.hasFocus) return;
       if (!_rootNode.hasPrimaryFocus) _rootNode.requestFocus();
     });
   }
@@ -888,9 +918,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _title = _currentEpisodeLabel;
       _lastSavedMs = 0;
       _pendingResumeMs = pending;
+      _lastGoodMs = null;
+      _reconnecting = false;
       _position = Duration.zero;
       _duration = Duration.zero;
     });
+    _retryTimer?.cancel();
+    _reconnect.reset();
     _open(repo.episodeUrl(episode.id, episode.containerExtension));
     _poke();
     _refocusPrimary();
@@ -1009,16 +1043,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             children: [
               Positioned.fill(
                 child: _error != null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(color: Colors.white),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      )
+                    ? const SizedBox.shrink()
                     : _buildVideo(aspect),
               ),
               // Opaque tap catcher above the video (media_kit's Video otherwise
@@ -1031,6 +1056,37 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   onTap: _toggleControls,
                 ),
               ),
+              if (_error != null)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _error!,
+                          style: const TextStyle(color: Colors.white),
+                          textAlign: TextAlign.center,
+                        ),
+                        if (_currentUrl.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          TvFocusable(
+                            borderRadius: 14,
+                            focusNode: _retryNode,
+                            onTap: _retryNow,
+                            child: ExcludeFocus(
+                              child: ElevatedButton.icon(
+                                onPressed: _retryNow,
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Riprova'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
               // Buffering / auto-reconnect indicator.
               if (_error == null && (_buffering || _reconnecting))
                 Positioned.fill(
@@ -1046,7 +1102,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           if (_reconnecting) ...[
                             const SizedBox(height: 14),
                             Text(
-                              'Riconnessione… (tentativo $_retry)',
+                              'Riconnessione… (tentativo ${_reconnect.attempts})',
                               style: const TextStyle(color: Colors.white, fontSize: 13),
                             ),
                           ],

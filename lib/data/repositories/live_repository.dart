@@ -25,7 +25,4 @@ class LiveRepository {
   }
 
   String streamUrl(String streamId) => _source.liveStreamUrl(streamId);
-
-  String timeshiftUrl(String streamId, DateTime start, Duration duration) =>
-      _source.timeshiftUrl(streamId, start, duration);
 }

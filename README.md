@@ -31,6 +31,12 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 
 ## Caratteristiche
 
+### 🏠 Home
+- **Continua a guardare**, film e serie insieme
+- Consigli dalle classifiche di TMDB — tendenze, film appena usciti, serie nuove, i migliori di sempre —
+  mostrando **solo i titoli che sono nella tua playlist**
+- L'abbinamento avviene sul dispositivo: l'elenco dei tuoi titoli non viene inviato a nessuno
+
 ### 📺 Live TV
 - Canali per categoria, con **EPG** sotto la lista e offset orario configurabile
 - Overlay con l'elenco dei canali direttamente nel player
@@ -38,6 +44,7 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 
 ### 🎬 Film e serie
 - Cataloghi VOD con dettaglio, descrizione e stagioni
+- Nelle playlist M3U gli episodi (`S01E02`, `1x02`) diventano serie
 - **Continua a guardare** e **Ultimi aggiunti** sempre a portata di mano
 - Ripresa della riproduzione dal punto in cui si era rimasti
 
@@ -77,13 +84,18 @@ flutter build windows --release
 # Installer Windows (dopo la build release) — output: installer/output/BrokenIPTV.exe
 ISCC installer/broken_iptv.iss
 
-# Android — APK in build/app/outputs/flutter-apk/app-release.apk
-flutter build apk --release
+# Android — APK in build/app/outputs/flutter-apk/app-stabile-release.apk
+flutter build apk --release --flavor stabile
 ```
 
 > [!NOTE]
 > La release Android è firmata con un keystore locale: `android/key.properties` e il file `.jks`
 > **non sono nel repository**. Senza di essi si può comunque buildare e firmare con le proprie chiavi.
+
+## Crediti
+
+I consigli della Home usano i dati di [The Movie Database](https://www.themoviedb.org). Questo prodotto usa
+l'API di TMDB ma non è approvato né certificato da TMDB.
 
 ## Licenza
 

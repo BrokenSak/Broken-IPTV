@@ -11,6 +11,7 @@ import '../../../data/models/vod_item.dart';
 import '../../../state/favorites_providers.dart';
 import '../../../state/live_providers.dart' show xtreamSessionProvider;
 import '../../../state/adult_gate.dart';
+import '../../../state/resume.dart';
 import '../../../state/vod_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/poster_image.dart';
@@ -194,15 +195,7 @@ class _VodContinue extends ConsumerWidget {
             FavoriteItem(type: FavoriteType.vod, id: p.vodId!, name: p.name, imageUrl: p.imageUrl),
             () => ref.read(watchProgressProvider.notifier).remove(p.key),
           ),
-          onTap: () => context.push(
-            Uri(path: '/player', queryParameters: {
-              'url': p.url,
-              'name': p.name,
-              'vodId': p.vodId!,
-              if (p.imageUrl != null) 'poster': p.imageUrl!,
-              if (p.resumable) 'resume': '${p.positionMs}',
-            }).toString(),
-          ),
+          onTap: () => openResume(context, ref, p),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

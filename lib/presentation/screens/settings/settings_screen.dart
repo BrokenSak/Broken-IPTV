@@ -258,6 +258,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 24),
+          const Text('Crediti', style: _kSectionTitle),
+          const SizedBox(height: 8),
+          const _RigaLeggibile(
+            child: _Scheda(
+              child: Text(
+                'I consigli della Home usano i dati di The Movie Database. '
+                'Questo prodotto usa l\'API di TMDB ma non è approvato né '
+                'certificato da TMDB.',
+                style: _kItemDesc,
+              ),
+            ),
+          ),
         ],
       ),
     );

@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/playback_activity.dart';
 import '../core/under_test.dart';
 import '../data/services/storage_service.dart';
-import '../data/services/xtream_session.dart';
 import 'live_providers.dart';
 import 'series_providers.dart';
 import 'vod_providers.dart';
@@ -159,7 +158,7 @@ class CatalogRefresh {
       // the panel for real, not be answered by the disk cache.
       try {
         final source = await _ref.read(xtreamSessionProvider.future);
-        if (source is XtreamSession) await source.clearCatalogCache();
+        await source?.clearCatalogCache();
       } catch (_) {}
       _ref.invalidate(xtreamSessionProvider);
       _ref.invalidate(liveRepositoryProvider);

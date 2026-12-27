@@ -19,3 +19,10 @@ CREATE TABLE IF NOT EXISTS blobs (
   data       TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+-- L'ultimo elenco di consigli per la Home, uguale per tutti.
+CREATE TABLE IF NOT EXISTS discover (
+  key        TEXT PRIMARY KEY,
+  data       TEXT NOT NULL,
+  refresh_at INTEGER NOT NULL
+);

@@ -8,7 +8,7 @@
 #
 #                                   BrokenIPTVProva.*  la installi tu: pacchetto
 #                                     `...broken_iptv.prova`, nome "Broken IPTV
-#                                     Prova", dati e codice dispositivo suoi. Si
+#                                     Prova", dati suoi. Si
 #                                     affianca all'app vera invece di
 #                                     sostituirla, e non si aggiorna da sola.
 #                                   BrokenIPTV.*  la gemella stabile, che
@@ -96,7 +96,7 @@ Fatto. Da installare tu (si affianca all'app vera, non la sostituisce):
   Windows     lancia "app pronte/BrokenIPTVProva.exe"
   Telefono    https://github.com/BrokenSak/Broken-IPTV/releases/download/$REPO_TAG_BETA/BrokenIPTVProva.apk
 
-La copia di prova ha playlist, codice dispositivo e preferiti SUOI, e non si
+La copia di prova ha playlist e preferiti SUOI, e non si
 aggiorna da sola. version.json non e' stato toccato.
 Quando sei convinto:  tool/release.sh promuovi "cosa cambia, in italiano"
 FINE
@@ -139,12 +139,17 @@ comando_promuovi() {
     "$tmp/BrokenIPTV.apk" "$tmp/BrokenIPTV.exe" --clobber
 
   msg "3/4  version.json"
-  python - "$build" "$versione" "$note" <<'PY'
-import json, sys
+  # Le impronte dei file: l'app non apre un aggiornamento che non corrisponde.
+  python - "$build" "$versione" "$note" "$tmp/BrokenIPTV.apk" "$tmp/BrokenIPTV.exe" <<'PY'
+import hashlib, json, sys
 build, versione, note = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+def impronta(percorso):
+    with open(percorso, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
 with open('version.json', encoding='utf-8') as f:
     d = json.load(f)
 d['build'], d['version'], d['notes'] = build, versione, note
+d['apkSha256'], d['exeSha256'] = impronta(sys.argv[4]), impronta(sys.argv[5])
 with open('version.json', 'w', encoding='utf-8', newline='\n') as f:
     json.dump(d, f, ensure_ascii=False, indent=2)
     f.write('\n')

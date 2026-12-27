@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cryptography/dart.dart';
 import 'package:dio/dio.dart';
 
 /// A newer release the app can offer to install.
@@ -10,6 +11,7 @@ class UpdateInfo {
     required this.version,
     required this.notes,
     required this.downloadUrl,
+    required this.sha256,
   });
 
   final int build;
@@ -18,6 +20,14 @@ class UpdateInfo {
 
   /// The APK (Android) or installer EXE (Windows) to fetch.
   final String downloadUrl;
+
+  /// L'impronta del file pubblicata insieme alla versione, null se manca.
+  final String? sha256;
+}
+
+/// Il file scaricato non è quello pubblicato: non va aperto.
+class UpdateMismatchException implements Exception {
+  const UpdateMismatchException();
 }
 
 /// Checks a small `version.json` published in the repo for a newer build, and
@@ -65,19 +75,35 @@ class UpdateService {
     }
   }
 
-  /// Downloads the artifact to [savePath], reporting 0..1 progress.
+  /// Downloads the artifact to [savePath], reporting 0..1 progress, and checks
+  /// it against [UpdateInfo.sha256].
+  ///
+  /// ⚠️ Un file che non corrisponde — o di cui non si conosce l'impronta — si
+  /// cancella: chi chiama sta per **eseguirlo**.
   Future<void> download(
-    String url,
+    UpdateInfo info,
     String savePath, {
     void Function(double progress)? onProgress,
   }) async {
+    final expected = info.sha256;
+    if (expected == null) throw const UpdateMismatchException();
     await _dio.download(
-      url,
+      info.downloadUrl,
       savePath,
       onReceiveProgress: (received, total) {
         if (total > 0) onProgress?.call(received / total);
       },
     );
+    final file = File(savePath);
+    final sink = const DartSha256().newHashSink();
+    await file.openRead().forEach(sink.add);
+    sink.close();
+    final digest = sink.hashSync().bytes;
+    final actual = [for (final b in digest) b.toRadixString(16).padLeft(2, '0')].join();
+    if (actual != expected) {
+      await file.delete();
+      throw const UpdateMismatchException();
+    }
   }
 }
 
@@ -102,10 +128,12 @@ UpdateInfo? updateFromJson(
   final url = json[key] as String?;
   if (url == null || url.isEmpty) return null;
 
+  final hash = json['${key}Sha256']?.toString().toLowerCase();
   return UpdateInfo(
     build: build,
     version: json['version']?.toString() ?? '',
     notes: json['notes']?.toString() ?? '',
     downloadUrl: url,
+    sha256: hash != null && RegExp(r'^[0-9a-f]{64}$').hasMatch(hash) ? hash : null,
   );
 }

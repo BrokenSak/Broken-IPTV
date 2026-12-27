@@ -9,6 +9,8 @@ class VodItem {
     this.containerExtension,
     this.rating,
     this.added = 0,
+    this.year,
+    this.tmdbId,
   });
 
   final String streamId;
@@ -20,6 +22,11 @@ class VodItem {
 
   /// Unix timestamp when the item was added to the panel (for "Ultimi aggiunti").
   final int added;
+
+  /// Anno e id TMDB, quando il pannello li manda: servono ad abbinare i
+  /// consigli della Home.
+  final int? year;
+  final String? tmdbId;
 
   static double? _asDouble(dynamic v) {
     if (v == null) return null;
@@ -44,6 +51,8 @@ class VodItem {
         containerExtension: json['container_extension'] as String?,
         rating: _asDouble(json['rating']),
         added: _asInt(json['added']),
+        year: asYear(json['year'] ?? json['releaseDate'] ?? json['release_date']),
+        tmdbId: asTmdbId(json['tmdb'] ?? json['tmdb_id']),
       );
 }
 

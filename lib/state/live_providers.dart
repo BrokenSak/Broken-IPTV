@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import '../core/no_retry.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/adult_filter.dart';
+import '../core/no_retry.dart';
+import '../core/stable_hash.dart';
 import '../data/models/channel.dart';
 import '../data/models/epg_program.dart';
 import '../data/models/xtream_category.dart';
@@ -48,8 +48,18 @@ final xtreamSessionProvider = FutureProvider<ContentSource?>((ref) async {
   if (profile == null) return null;
 
   if (profile.isM3u) {
-    final source = M3uSource(m3uUrl: profile.m3uUrl ?? profile.host, epgUrl: profile.epgUrl);
-    await source.ensureLoaded();
+    final epgUrl = profile.epgUrl?.trim() ?? '';
+    final source = M3uSource(
+      m3uUrl: profile.m3uUrl ?? profile.host,
+      cache: CatalogCache(StorageService.catalogCacheBox),
+      epgStore: epgUrl.isEmpty
+          ? null
+          : EpgStore(
+              fetch: () => _downloadGuide(epgUrl),
+              cacheFile: await _guideFile('m3u_${stableHash(epgUrl)}'),
+            ),
+    );
+    await source.load();
     return source;
   }
 
@@ -61,25 +71,10 @@ final xtreamSessionProvider = FutureProvider<ContentSource?>((ref) async {
 
   // Bulk EPG (xmltv.php): the whole guide in ONE request, cached on a file
   // per profile — instead of one get_short_epg per visible channel tile.
-  File? epgFile;
-  try {
-    final dir = await getApplicationSupportDirectory();
-    final safe = '$host|$username'.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-    epgFile = File('${dir.path}${Platform.pathSeparator}epg_$safe.xml');
-  } catch (_) {
-    epgFile = null; // no platform dir (tests): memory-only for the session
-  }
   final epgStore = EpgStore(
-    fetch: () async {
-      final dio = createPanelDio(receiveTimeout: const Duration(minutes: 3));
-      final resp = await dio.get<List<int>>(
-        '$host/xmltv.php',
-        queryParameters: {'username': username, 'password': password},
-        options: Options(responseType: ResponseType.bytes),
-      );
-      return resp.data;
-    },
-    cacheFile: epgFile,
+    fetch: () => _downloadGuide('$host/xmltv.php',
+        query: {'username': username, 'password': password}),
+    cacheFile: await _guideFile('$host|$username'),
   );
 
   return XtreamSession(
@@ -92,6 +87,27 @@ final xtreamSessionProvider = FutureProvider<ContentSource?>((ref) async {
     epgStore: epgStore,
   );
 }, retry: mai);
+
+/// Dove tenere la guida di una playlist; null se non c'è una cartella (test).
+Future<File?> _guideFile(String owner) async {
+  try {
+    final dir = await getApplicationSupportDirectory();
+    final safe = owner.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    return File('${dir.path}${Platform.pathSeparator}epg_$safe.xml');
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<List<int>?> _downloadGuide(String url, {Map<String, String>? query}) async {
+  final dio = createPanelDio(receiveTimeout: const Duration(minutes: 3));
+  final resp = await dio.get<List<int>>(
+    url,
+    queryParameters: query,
+    options: Options(responseType: ResponseType.bytes),
+  );
+  return resp.data;
+}
 
 /// Full account/subscription info for the Account panel (null if unavailable).
 final accountInfoProvider = FutureProvider<AccountInfo?>((ref) async {

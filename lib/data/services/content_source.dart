@@ -36,7 +36,6 @@ abstract class ContentSource {
   Future<List<Channel>> getLiveStreams({String? categoryId});
   Future<List<EpgProgram>> getShortEpg(String streamId, {int limit = 20});
   String liveStreamUrl(String streamId, {String ext = 'ts'});
-  String timeshiftUrl(String streamId, DateTime start, Duration duration, {String ext = 'ts'});
 
   // Movies (VOD)
   Future<List<XtreamCategory>> getVodCategories();
@@ -49,6 +48,9 @@ abstract class ContentSource {
   Future<List<SeriesItem>> getSeries({String? categoryId});
   Future<SeriesDetail> getSeriesInfo(String seriesId);
   String seriesEpisodeUrl(String episodeId, String containerExtension);
+
+  /// Butta i cataloghi salvati, così il prossimo caricamento viene dalla rete.
+  Future<void> clearCatalogCache();
 
   // Account
   Future<DateTime?> getExpiryDate();
