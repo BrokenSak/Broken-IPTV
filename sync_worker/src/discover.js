@@ -9,7 +9,6 @@
  */
 
 const API = 'https://api.themoviedb.org/3';
-const KEY = 'it';
 
 /** Ogni quanto si rifà l'elenco, e quanto si aspetta dopo un fallimento. */
 const FRESH_MS = 12 * 60 * 60 * 1000;
@@ -75,61 +74,78 @@ async function page(token, path, n, params = {}) {
   return (await res.json()).results ?? [];
 }
 
-async function build(token) {
-  return Promise.all(
-    sections().map(async ({ id, title, from }) => {
-      const lists = await Promise.all(
-        from.map(async ([kind, path, pages, params]) => {
-          const all = await Promise.all(
-            Array.from({ length: pages }, (_, i) => page(token, path, i + 1, params)),
-          );
-          return all.flat().map((item) => slim(kind, item)).filter(Boolean);
-        }),
+async function build(token, { title, from }) {
+  const lists = await Promise.all(
+    from.map(async ([kind, path, pages, params]) => {
+      const all = await Promise.all(
+        Array.from({ length: pages }, (_, i) => page(token, path, i + 1, params)),
       );
-      // Film e serie alternati, non prima tutti gli uni e poi gli altri.
-      const items = [];
-      for (let i = 0; i < Math.max(...lists.map((l) => l.length)); i++) {
-        for (const list of lists) if (list[i]) items.push(list[i]);
-      }
-      const seen = new Set();
-      return {
-        id,
-        title,
-        items: items.filter((x) => !seen.has(x.k + x.id) && seen.add(x.k + x.id)),
-      };
+      return all.flat().map((item) => slim(kind, item)).filter(Boolean);
     }),
   );
+  // Film e serie alternati, non prima tutti gli uni e poi gli altri.
+  const items = [];
+  for (let i = 0; i < Math.max(...lists.map((l) => l.length)); i++) {
+    for (const list of lists) if (list[i]) items.push(list[i]);
+  }
+  const seen = new Set();
+  return {
+    title,
+    items: items.filter((x) => !seen.has(x.k + x.id) && seen.add(x.k + x.id)),
+  };
 }
 
-/** Rifà l'elenco e lo salva. Se TMDB non risponde resta quello di prima. */
-export async function refreshDiscover(env) {
-  if (!env.TMDB_TOKEN) return null;
+const readRows = async (env) =>
+  new Map(
+    (await env.DB.prepare('SELECT key, data, refresh_at FROM discover').all()).results.map(
+      (row) => [row.key, row],
+    ),
+  );
+
+/**
+ * Rifà **una** sezione, la più indietro. Se TMDB non risponde resta quella di
+ * prima.
+ *
+ * ⚠️ Una per volta apposta: il piano gratuito concede 10 ms di CPU a
+ * esecuzione, e leggere tutte le pagine insieme li supera.
+ */
+export async function refreshDiscover(env, rows) {
+  if (!env.TMDB_TOKEN) return;
+  rows ??= await readRows(env);
   const now = Date.now();
+  const due = (s) => rows.get(s.id)?.refresh_at ?? 0;
+  const section = sections().sort((a, b) => due(a) - due(b))[0];
+  if (due(section) > now) return;
+
+  // Il turno si prende prima di partire: dieci dispositivi che arrivano insieme
+  // non devono rifare dieci volte la stessa sezione.
+  const claimed = await env.DB.prepare(
+    `INSERT INTO discover (key, data, refresh_at) VALUES (?1, '', ?2)
+     ON CONFLICT(key) DO UPDATE SET refresh_at = excluded.refresh_at WHERE refresh_at <= ?3`,
+  )
+    .bind(section.id, now + RETRY_MS, now)
+    .run();
+  if (!claimed.meta.changes) return;
   try {
-    const data = JSON.stringify({ v: 1, sections: await build(env.TMDB_TOKEN) });
-    await env.DB.prepare(
-      `INSERT INTO discover (key, data, refresh_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET data = excluded.data, refresh_at = excluded.refresh_at`,
-    )
-      .bind(KEY, data, now + FRESH_MS)
+    const data = JSON.stringify(await build(env.TMDB_TOKEN, section));
+    await env.DB.prepare('UPDATE discover SET data = ?, refresh_at = ? WHERE key = ?')
+      .bind(data, now + FRESH_MS, section.id)
       .run();
-    return data;
   } catch (e) {
     console.error(String(e));
-    await env.DB.prepare('UPDATE discover SET refresh_at = ? WHERE key = ?')
-      .bind(now + RETRY_MS, KEY)
-      .run();
-    return null;
   }
 }
 
-/** Il corpo da servire, o null se non c'è niente. */
+/**
+ * Il corpo da servire, o null se non c'è ancora niente. `complete` dice all'app
+ * se può tenerselo per ore o se conviene richiederlo.
+ */
 export async function readDiscover(env, ctx) {
-  const row = await env.DB.prepare('SELECT data, refresh_at FROM discover WHERE key = ?')
-    .bind(KEY)
-    .first();
-  if (!row) return refreshDiscover(env);
-  // Scaduto: si serve lo stesso, subito, e si rinfresca dopo la risposta.
-  if (row.refresh_at < Date.now()) ctx.waitUntil(refreshDiscover(env));
-  return row.data;
+  const rows = await readRows(env);
+  ctx.waitUntil(refreshDiscover(env, rows));
+  const all = sections();
+  const ready = all.map((s) => rows.get(s.id)?.data).filter(Boolean);
+  if (!ready.length) return null;
+  // Già JSON: si cuce insieme senza rileggerlo.
+  return `{"v":1,"complete":${ready.length === all.length},"sections":[${ready.join(',')}]}`;
 }

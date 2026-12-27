@@ -33,7 +33,8 @@ L'indirizzo va in `kDefaultSyncEndpoint` (`lib/state/sync_providers.dart`).
 ## Consigli della Home (facoltativi)
 
 L'app chiede qui l'elenco di tendenze, novità e classifiche, che il Worker prende
-da [TMDB](https://www.themoviedb.org) due volte al giorno. Senza chiave la Home
+da [TMDB](https://www.themoviedb.org) una sezione all'ora (tutte insieme supererebbero
+i 10 ms di CPU del piano gratuito). Senza chiave la Home
 funziona lo stesso, coi soli dati della playlist.
 
 1. Crea un account su TMDB e, in *Impostazioni → API*, copia il **token di accesso
@@ -44,7 +45,8 @@ funziona lo stesso, coi soli dati della playlist.
    npx wrangler secret put TMDB_TOKEN
    ```
 
-3. Controlla: `curl https://<il-tuo-worker>.workers.dev/v1/discover`
+3. Controlla: `curl https://<il-tuo-worker>.workers.dev/v1/discover`. All'inizio
+   risponde `404`: ogni richiesta prepara una sezione, dopo sette ci sono tutte.
 
 L'uso gratuito di TMDB è **solo non commerciale** e chiede di citarli: la frase è
 in Impostazioni → Crediti; le loro regole chiedono anche il logo, da scaricare dal

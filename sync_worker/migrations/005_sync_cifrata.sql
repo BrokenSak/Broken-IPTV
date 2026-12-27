@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS sync_blobs (
   updated_at INTEGER NOT NULL
 );
 
--- L'ultimo elenco di consigli per la Home, uguale per tutti.
+-- I consigli per la Home, una riga per sezione, uguali per tutti.
 CREATE TABLE IF NOT EXISTS discover (
   key        TEXT PRIMARY KEY,
   data       TEXT NOT NULL,

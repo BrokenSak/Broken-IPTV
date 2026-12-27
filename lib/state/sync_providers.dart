@@ -41,7 +41,10 @@ bool shouldAutoSync({
 }
 
 /// Ogni quanto, al massimo, tornare sull'app fa rileggere il server.
-const _kResumeInterval = Duration(minutes: 1);
+///
+/// Su Windows ogni cambio di finestra è un rientro, e il piano gratuito conta le
+/// richieste.
+const _kResumeInterval = Duration(minutes: 5);
 
 /// Se tornare in primo piano deve far scaricare ciò che hanno fatto gli altri
 /// dispositivi. Pura, come [shouldAutoSync].

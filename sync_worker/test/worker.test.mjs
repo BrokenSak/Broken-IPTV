@@ -15,6 +15,7 @@ class FakeD1 {
     const stmt = this.db.prepare(sql);
     const bound = (args) => ({
       first: async () => stmt.get(...args) ?? null,
+      all: async () => ({ results: stmt.all(...args) }),
       run: async () => ({ meta: { changes: Number(stmt.run(...args).changes) } }),
     });
     return { ...bound([]), bind: (...args) => bound(args) };
@@ -117,7 +118,9 @@ test('il freno risponde 429', async () => {
 test('la pulizia toglie solo i blob abbandonati', async () => {
   await put('QUJD', NEW);
   await env.DB.prepare('INSERT INTO sync_blobs VALUES (?, ?, 1, ?)').bind('b'.repeat(64), 'QUJD', 1).run();
-  await worker.scheduled({}, env);
+  await worker.scheduled({ scheduledTime: Date.UTC(2026, 0, 1, 5) }, env);
+  assert.equal((await call('GET', `/v2/blob/${'b'.repeat(64)}`)).status, 200);
+  await worker.scheduled({ scheduledTime: Date.UTC(2026, 0, 1, 4) }, env);
   assert.equal((await call('GET', `/v2/blob/${ID}`)).status, 200);
   assert.equal((await call('GET', `/v2/blob/${'b'.repeat(64)}`)).status, 404);
 });
@@ -147,33 +150,53 @@ test('consigli: senza chiave TMDB non ci sono, e l\'app se la cava', async () =>
   assert.equal((await call('GET', '/v1/discover')).status, 404);
 });
 
-test('consigli: si costruiscono una volta e poi si servono da qui', async () => {
+const discover = async () => {
+  const res = await call('GET', '/v1/discover');
+  await Promise.all(pending);
+  return res;
+};
+
+test('consigli: una sezione a richiesta, poi si servono da qui', async () => {
   env.TMDB_TOKEN = 'segreto';
   const calls = fakeTmdb();
-  const body = await (await call('GET', '/v1/discover')).json();
-  const trending = body.sections.find((s) => s.id === 'trending');
-  assert.deepEqual(trending.items[0], { k: 'movie', id: 1, t: 'Film 1', y: 2025, p: '/1.jpg' });
-  assert.deepEqual(trending.items[1], { k: 'tv', id: 1, t: 'Serie 1', o: 'Show 1', y: 2026, p: '/1.jpg' });
-  assert.ok(body.sections.every((s) => s.items.every((x) => x.t !== 'No')));
-  // Il piano gratuito ammette 50 richieste per esecuzione.
-  assert.ok(calls.length < 45, `${calls.length} richieste`);
+  assert.equal((await discover()).status, 404);
+  assert.ok(calls.length <= 6, `${calls.length} pagine in un colpo`);
+
+  const first = await (await discover()).json();
+  assert.equal(first.complete, false);
+  assert.deepEqual(first.sections.map((s) => s.title), ['Di tendenza']);
+  assert.deepEqual(first.sections[0].items[0], { k: 'movie', id: 1, t: 'Film 1', y: 2025, p: '/1.jpg' });
+  assert.deepEqual(first.sections[0].items[1], { k: 'tv', id: 1, t: 'Serie 1', o: 'Show 1', y: 2026, p: '/1.jpg' });
+  assert.ok(first.sections[0].items.every((x) => x.t !== 'No'));
+
+  for (let i = 0; i < 6; i++) await discover();
+  const full = await (await discover()).json();
+  assert.equal(full.complete, true);
+  assert.equal(full.sections.length, 7);
+  assert.equal(full.sections[0].title, 'Di tendenza');
   const n = calls.length;
-  await call('GET', '/v1/discover');
+  await discover();
   assert.equal(calls.length, n);
-  assert.ok(!JSON.stringify(body).includes('segreto'));
+  assert.ok(!JSON.stringify(full).includes('segreto'));
+});
+
+test('consigli: richieste insieme non rifanno la stessa sezione', async () => {
+  env.TMDB_TOKEN = 'segreto';
+  const calls = fakeTmdb();
+  await Promise.all([discover(), discover(), discover()]);
+  assert.equal(new Set(calls).size, calls.length);
 });
 
 test('consigli: con TMDB giù resta l\'elenco di prima, senza insistere', async () => {
   env.TMDB_TOKEN = 'segreto';
   fakeTmdb();
-  const before = await (await call('GET', '/v1/discover')).text();
+  for (let i = 0; i < 8; i++) await discover();
+  const before = await (await discover()).text();
   await env.DB.prepare('UPDATE discover SET refresh_at = 1').run();
   const calls = fakeTmdb({ down: true });
-  assert.equal(await (await call('GET', '/v1/discover')).text(), before);
-  await Promise.all(pending);
+  for (let i = 0; i < 9; i++) assert.equal(await (await discover()).text(), before);
+  assert.ok(calls.length > 0);
   const n = calls.length;
-  assert.ok(n > 0);
-  assert.equal(await (await call('GET', '/v1/discover')).text(), before);
-  await Promise.all(pending);
+  await discover();
   assert.equal(calls.length, n);
 });

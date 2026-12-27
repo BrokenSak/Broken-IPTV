@@ -107,9 +107,10 @@ export default {
     return v2 ? blob(request, env, v2[1]) : legacy(request, env, v1[1]);
   },
 
-  /** Consigli e pulizia, ogni giorno (vedi `[triggers]` in wrangler.toml). */
-  async scheduled(_event, env) {
+  /** Ogni ora una sezione dei consigli; una volta al giorno la pulizia. */
+  async scheduled(event, env) {
     await refreshDiscover(env);
+    if (new Date(event.scheduledTime).getUTCHours() !== 4) return;
     const before = Date.now() - KEEP_MS;
     await env.DB.batch([
       env.DB.prepare('DELETE FROM sync_blobs WHERE updated_at < ?').bind(before),

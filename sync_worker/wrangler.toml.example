@@ -15,7 +15,7 @@ name = "LIMITER"
 namespace_id = "1001"
 simple = { limit = 60, period = 60 }
 
-# Ogni giorno rinfresca i consigli della Home e cancella i blob abbandonati da
-# un anno.
+# Ogni ora rinfresca una sezione dei consigli della Home; alle 4 UTC cancella
+# anche i blob abbandonati da un anno.
 [triggers]
-crons = ["17 4 * * *"]
+crons = ["17 * * * *"]

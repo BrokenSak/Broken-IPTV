@@ -62,6 +62,9 @@ List<DiscoverSection> parseDiscover(String body) {
   return const [];
 }
 
+/// Il server ha già tutte le sezioni? Appena acceso le prepara una alla volta.
+bool _isComplete(String body) => !body.contains('"complete":false');
+
 /// I consigli della Home, dal nostro server (vedi `sync_worker/`), che li prende
 /// da TMDB. È un elenco uguale per tutti: di questo dispositivo non parte niente.
 class DiscoverService {
@@ -96,7 +99,9 @@ class DiscoverService {
       final sections = parseDiscover(resp.data ?? '');
       if (sections.isNotEmpty) {
         prefs.put(_bodyKey, resp.data);
-        prefs.put(_atKey, DateTime.now().millisecondsSinceEpoch);
+        // Un elenco a metà si mostra, ma al prossimo avvio si richiede.
+        prefs.put(
+            _atKey, _isComplete(resp.data!) ? DateTime.now().millisecondsSinceEpoch : 0);
         return sections;
       }
     } catch (_) {}
