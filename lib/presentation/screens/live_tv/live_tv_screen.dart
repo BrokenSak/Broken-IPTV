@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,6 +17,7 @@ import '../../common/error_retry.dart';
 import '../../common/favorite_button.dart';
 import '../../common/grid_metrics.dart';
 import '../../common/lista_in_attesa.dart';
+import '../../common/poster_image.dart';
 import '../../common/tv_focusable.dart';
 
 class LiveTvScreen extends ConsumerStatefulWidget {
@@ -109,11 +109,7 @@ class _LiveTvScreenState extends ConsumerState<LiveTvScreen> {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ErrorRetry(
           message: cleanError(error),
-          onRetry: () {
-            ref.invalidate(xtreamSessionProvider);
-            ref.invalidate(liveRepositoryProvider);
-            ref.invalidate(liveCategoriesProvider);
-          },
+          onRetry: () => ref.invalidate(xtreamSessionProvider),
         ),
       ),
     );
@@ -176,22 +172,18 @@ class _SearchResults extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final all = ref.watch(allChannelsProvider);
-    final hidden = ref.watch(hiddenLiveCategoriesProvider);
-    return all.when(
-      data: (channels) {
-        final q = query.toLowerCase();
-        final filtered = channels.where((c) => !hidden.contains(c.categoryId) && c.name.toLowerCase().contains(q)).toList();
-        if (filtered.isEmpty) return const Center(child: Text('Nessun canale trovato.'));
+    return ref.watch(channelSearchProvider(query)).when(
+      data: (found) {
+        if (found.isEmpty) return const Center(child: Text('Nessun canale trovato.'));
         return _channelGridView(
-          itemCount: filtered.length,
-          itemBuilder: (context, index) => _ChannelTile(channel: filtered[index]),
+          itemCount: found.length,
+          itemBuilder: (context, index) => _ChannelTile(channel: found[index]),
         );
       },
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allChannelsProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -227,7 +219,7 @@ class _ChannelGrid extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allChannelsProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -270,13 +262,13 @@ class _ChannelTile extends ConsumerWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Expanded(
-                    child: channel.logoUrl != null
-                        ? CachedNetworkImage(
-                            imageUrl: channel.logoUrl!,
-                            fit: BoxFit.contain,
-                            errorWidget: (_, _, _) => const Icon(Icons.tv, size: 40),
-                          )
-                        : const Icon(Icons.tv, size: 40, color: AppColors.textSecondary),
+                    child: PosterImage(
+                      url: channel.logoUrl,
+                      fit: BoxFit.contain,
+                      loading: const SizedBox.shrink(),
+                      fallback:
+                          const Icon(Icons.tv, size: 40, color: AppColors.textSecondary),
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -309,45 +301,28 @@ class _ChannelTile extends ConsumerWidget {
   }
 }
 
-/// Current EPG program shown under a live channel. If the channel name ends
-/// with "+N" (e.g. "Rai 1 +1") it is a timeshift channel N hours behind, so
-/// the programme currently airing is offset accordingly.
+/// Current EPG program shown under a live channel (o il prossimo, se in questo
+/// momento la guida non dà niente).
 class _ChannelEpg extends ConsumerWidget {
   const _ChannelEpg({required this.streamId, required this.channelName});
 
   final String streamId;
   final String channelName;
 
-  int _offsetHours() {
-    final m = RegExp(r'\+\s*(\d+)').firstMatch(channelName);
-    if (m == null) return 0;
-    return int.tryParse(m.group(1)!) ?? 0;
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final epg = ref.watch(shortEpgProvider(streamId)).value;
     // No EPG available (or still loading): don't reserve any empty space below.
     if (epg == null || epg.isEmpty) return const SizedBox.shrink();
-
-    final offset = Duration(hours: _offsetHours());
-    // A +N channel is N hours behind, so what's live "now" on it is the base
-    // programme from N hours ago.
-    final ref0 = DateTime.now().subtract(offset);
-    EpgProgram? current;
-    for (final p in epg) {
-      if (ref0.isAfter(p.start) && ref0.isBefore(p.end)) {
-        current = p;
-        break;
-      }
-    }
-    current ??= epg.first;
+    ref.watch(minuteProvider);
+    final current = programNow(epg, channelName, orNext: true);
+    if (current == null) return const SizedBox.shrink();
 
     String two(int n) => n.toString().padLeft(2, '0');
-    final shownStart = current.start.add(offset);
-    final shownEnd = current.end.add(offset);
+    String time(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
     final total = current.end.difference(current.start).inSeconds;
-    final elapsed = ref0.difference(current.start).inSeconds;
+    final elapsed = DateTime.now().difference(current.start).inSeconds;
     final fraction = total > 0 ? (elapsed / total).clamp(0.0, 1.0) : 0.0;
 
     return Column(
@@ -362,7 +337,7 @@ class _ChannelEpg extends ConsumerWidget {
         ),
         const SizedBox(height: 2),
         Text(
-          '${two(shownStart.hour)}:${two(shownStart.minute)} - ${two(shownEnd.hour)}:${two(shownEnd.minute)}',
+          '${time(current.start)} - ${time(current.end)}',
           style: const TextStyle(color: AppColors.textSecondary, fontSize: 10),
         ),
         const SizedBox(height: 3),

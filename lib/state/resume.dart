@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../data/models/watch_progress.dart';
 import '../data/services/content_source.dart';
 import 'live_providers.dart';
+import 'series_providers.dart';
+import 'watch_progress_providers.dart';
 
 /// L'indirizzo **di adesso** per un film o un episodio salvato.
 ///
@@ -30,13 +32,46 @@ String currentStreamUrl(
   return url.isEmpty ? stored : url;
 }
 
+/// L'episodio da aprire dopo [p], finito di guardare. Se era l'ultimo, o la
+/// playlist non risponde in fretta, resta [p].
+Future<WatchProgress> _nextUp(WidgetRef ref, WatchProgress p) async {
+  try {
+    final detail = await ref
+        .read(seriesDetailProvider(p.seriesId!).future)
+        .timeout(const Duration(seconds: 5));
+    final next = detail.after(p.episodeId);
+    if (next == null) return p;
+    final seen =
+        ref.read(watchProgressProvider.notifier).forEpisode(p.seriesId!, next.id);
+    return WatchProgress.fromMap({
+      ...p.toMap(),
+      'episodeId': next.id,
+      'episodeLabel': '${next.episodeNum}. ${next.title}',
+      'url': '${next.id}.${next.containerExtension}',
+      'positionMs': seen?.positionMs ?? 0,
+      'durationMs': seen?.durationMs ?? 0,
+    });
+  } catch (_) {
+    return p;
+  }
+}
+
+bool _opening = false;
+
 /// Riapre un titolo di "Continua a guardare" dal punto giusto.
 Future<void> openResume(BuildContext context, WidgetRef ref, WatchProgress p) async {
+  if (_opening) return; // Un secondo OK mentre il pannello risponde.
+  _opening = true;
   ContentSource? source;
   try {
     source = await ref.read(xtreamSessionProvider.future);
+    if (context.mounted && p.kind == WatchKind.series && p.finished) {
+      p = await _nextUp(ref, p);
+    }
   } catch (_) {
     // Playlist irraggiungibile: si prova con l'indirizzo salvato.
+  } finally {
+    _opening = false;
   }
   if (!context.mounted) return;
   final series = p.kind == WatchKind.series;

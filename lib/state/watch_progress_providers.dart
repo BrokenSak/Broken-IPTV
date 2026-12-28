@@ -45,11 +45,17 @@ class WatchProgressNotifier extends Notifier<List<WatchProgress>> {
     state = repo.getAll();
   }
 
-  /// Removes every episode entry of a series from "continue watching".
+  /// Toglie una serie da "Continua a guardare". Gli episodi finiti restano
+  /// segnati "Visto".
   Future<void> removeSeries(String seriesId) async {
     final repo = ref.read(watchProgressRepositoryProvider);
     for (final p in repo.getAll()) {
-      if (p.seriesId == seriesId) await repo.remove(p.key);
+      if (p.seriesId != seriesId || p.marked) continue;
+      if (p.finished) {
+        await repo.save(p.asMarked());
+      } else {
+        await repo.remove(p.key);
+      }
     }
     state = repo.getAll();
   }

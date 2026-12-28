@@ -14,13 +14,18 @@ class PosterImage extends StatelessWidget {
     super.key,
     required this.url,
     required this.fallback,
+    this.loading,
     this.fit = BoxFit.cover,
   });
 
   final String? url;
 
-  /// Shown while loading, when [url] is unusable, and when the load fails.
+  /// Shown when [url] is unusable, and when the load fails.
   final Widget fallback;
+
+  /// Shown while loading; [fallback] if null. I loghi trasparenti ne vogliono
+  /// uno vuoto: l'icona resterebbe in vista dietro mentre sfuma.
+  final Widget? loading;
 
   final BoxFit fit;
 
@@ -39,11 +44,24 @@ class PosterImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!usable(url)) return fallback;
-    return CachedNetworkImage(
-      imageUrl: url!.trim(),
-      fit: fit,
-      placeholder: (_, _) => fallback,
-      errorWidget: (_, _, _) => fallback,
+    return LayoutBuilder(
+      builder: (context, box) {
+        // ⚠️ Decodificata a misura del riquadro: i pannelli mandano locandine da
+        // 2000x3000, e ognuna terrebbe occupati 24 MB. Si fissa il lato lungo,
+        // l'altro viene da sé; a scatti, perché allargare la finestra non la
+        // faccia rileggere a ogni pixel.
+        final side = box.biggest.longestSide * MediaQuery.devicePixelRatioOf(context);
+        final pixels = side.isFinite ? (side ~/ 128 + 1) * 128 : null;
+        final tall = box.maxHeight > box.maxWidth;
+        return CachedNetworkImage(
+          imageUrl: url!.trim(),
+          fit: fit,
+          memCacheWidth: tall ? null : pixels,
+          memCacheHeight: tall ? pixels : null,
+          placeholder: (_, _) => loading ?? fallback,
+          errorWidget: (_, _, _) => fallback,
+        );
+      },
     );
   }
 }

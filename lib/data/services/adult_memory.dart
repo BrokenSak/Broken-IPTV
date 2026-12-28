@@ -3,9 +3,9 @@ import 'storage_service.dart';
 /// Quali film / serie / canali *salvati su questo dispositivo* sono roba per
 /// adulti, messo da parte appena il catalogo lo dice.
 ///
-/// ⚠️ Perché esiste. L'elenco dei porno si ricava dal catalogo intero
-/// (`adultVodIdsProvider` & co.), che arriva dalla rete qualche secondo dopo
-/// che la schermata è già disegnata. Le liste locali — Preferiti, Continua a
+/// ⚠️ Perché esiste. L'elenco dei porno si ricava dal catalogo intero, che
+/// arriva dalla rete qualche secondo dopo che la schermata è già disegnata.
+/// Le liste locali — Preferiti, Continua a
 /// guardare — sono invece pronte subito, e tenerle in attesa a ogni avvio
 /// vorrebbe dire una schermata vuota al posto della più usata dell'app. Qui si
 /// tiene il verdetto già dato, così al riavvio il filtro è giusto dal primo

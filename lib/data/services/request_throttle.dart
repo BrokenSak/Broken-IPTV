@@ -26,11 +26,13 @@ class RequestThrottle {
       await gate.future; // released by a finishing task, slot handed over
     }
     try {
-      final wait = _lastStart.add(minGap).difference(DateTime.now());
-      if (wait > Duration.zero) {
-        await Future<void>.delayed(wait);
-      }
-      _lastStart = DateTime.now();
+      // Il posto si prenota prima di aspettare: se no due attese insieme
+      // finiscono insieme, e partono in coppia.
+      final now = DateTime.now();
+      final next = _lastStart.add(minGap);
+      _lastStart = next.isAfter(now) ? next : now;
+      final wait = _lastStart.difference(now);
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
       return await task();
     } finally {
       if (_queue.isNotEmpty) {

@@ -80,7 +80,7 @@ class _CatalogScaffoldState extends ConsumerState<CatalogScaffold> {
   @override
   Widget build(BuildContext context) {
     final isFullscreen = ref.watch(fullscreenProvider);
-    return Scaffold(
+    final page = Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
         leading: tvBackButton(context),
@@ -127,6 +127,14 @@ class _CatalogScaffoldState extends ConsumerState<CatalogScaffold> {
         ],
       ),
       body: widget.body,
+    );
+    // Indietro chiude prima la ricerca, poi la sezione.
+    return PopScope(
+      canPop: !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeSearch();
+      },
+      child: page,
     );
   }
 }

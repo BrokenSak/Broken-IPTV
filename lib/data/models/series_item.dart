@@ -43,12 +43,10 @@ class SeriesItem {
 
   factory SeriesItem.fromJson(Map<String, dynamic> json) => SeriesItem(
         seriesId: json['series_id'].toString(),
-        name: (json['name'] as String?)?.trim() ?? 'Serie',
+        name: asText(json['name']) ?? 'Serie',
         categoryId: (json['category_id'] ?? '').toString(),
-        coverUrl: (json['cover'] as String?)?.trim().isNotEmpty == true
-            ? json['cover'] as String
-            : null,
-        plot: json['plot'] as String?,
+        coverUrl: asText(json['cover']),
+        plot: asText(json['plot']),
         rating: _asDouble(json['rating']),
         added: _asInt(json['last_modified'] ?? json['added']),
         year: asYear(json['year'] ?? json['releaseDate'] ?? json['release_date']),
@@ -81,14 +79,15 @@ class Episode {
 
   factory Episode.fromJson(Map<String, dynamic> json, int season) {
     final info = asStringMap(json['info']);
-    final img = (info['movie_image'] ?? info['cover_big'] ?? info['still_path']) as String?;
     return Episode(
       id: json['id'].toString(),
-      title: (json['title'] as String?)?.trim() ?? 'Episodio',
+      title: asText(json['title']) ?? 'Episodio',
       episodeNum: _asInt(json['episode_num']),
       season: season,
-      containerExtension: (json['container_extension'] as String?) ?? 'mp4',
-      imageUrl: (img != null && img.trim().isNotEmpty) ? img : null,
+      containerExtension: asText(json['container_extension']) ?? 'mp4',
+      imageUrl: asText(info['movie_image']) ??
+          asText(info['cover_big']) ??
+          asText(info['still_path']),
     );
   }
 }
@@ -110,15 +109,31 @@ class SeriesDetail {
   final String? genre;
   final Map<int, List<Episode>> episodesBySeason;
 
+  /// L'episodio dopo [episodeId], anche nella stagione seguente; null se era
+  /// l'ultimo.
+  Episode? after(String? episodeId) {
+    final ordered = [
+      for (final season in episodesBySeason.keys.toList()..sort())
+        ...episodesBySeason[season]!,
+    ];
+    final index = ordered.indexWhere((e) => e.id == episodeId);
+    return index < 0 ? null : ordered.elementAtOrNull(index + 1);
+  }
+
   factory SeriesDetail.fromJson(String seriesId, Map<String, dynamic> json) {
     final info = asStringMap(json['info']);
-    final episodesJson = asStringMap(json['episodes']);
+    // ⚠️ PHP scrive `{"1": [...]}` se le stagioni partono da 1, ma `[[...], [...]]`
+    // appena ce n'è una 0 (gli speciali): stesse stagioni, altra forma.
+    final raw = json['episodes'];
+    final seasons = raw is List
+        ? {for (final (i, s) in raw.indexed) '$i': s}
+        : asStringMap(raw);
 
     final episodesBySeason = <int, List<Episode>>{};
-    for (final entry in episodesJson.entries) {
+    for (final entry in seasons.entries) {
       final season = int.tryParse(entry.key) ?? 0;
-      final list = entry.value;
-      if (list is List) {
+      final list = asPanelList(entry.value);
+      if (list != null && list.isNotEmpty) {
         episodesBySeason[season] = list
             .whereType<Map>()
             .map((e) => Episode.fromJson(e.cast<String, dynamic>(), season))
@@ -129,10 +144,10 @@ class SeriesDetail {
 
     return SeriesDetail(
       seriesId: seriesId,
-      name: (info['name'] as String?) ?? 'Serie',
-      coverUrl: info['cover'] as String?,
-      plot: info['plot'] as String?,
-      genre: info['genre'] as String?,
+      name: asText(info['name']) ?? 'Serie',
+      coverUrl: asText(info['cover']),
+      plot: asText(info['plot']),
+      genre: asText(info['genre']),
       episodesBySeason: episodesBySeason,
     );
   }

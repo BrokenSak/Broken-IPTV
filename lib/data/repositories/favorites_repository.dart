@@ -7,10 +7,11 @@ class FavoritesRepository {
   List<FavoriteItem> getAll() {
     final scope = PlaylistScope.current;
     final box = StorageService.favoritesBox;
+    // In ordine di aggiunta: il box li tiene per numero, cioè a caso.
     return [
       for (final k in box.keys)
         if (PlaylistScope.owns(k, scope)) FavoriteItem.fromMap(box.get(k)!),
-    ];
+    ]..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
   }
 
   bool isFavorite(FavoriteType type, String id) {

@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -120,11 +119,7 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ErrorRetry(
           message: cleanError(error),
-          onRetry: () {
-            ref.invalidate(xtreamSessionProvider);
-            ref.invalidate(seriesRepositoryProvider);
-            ref.invalidate(seriesCategoriesProvider);
-          },
+          onRetry: () => ref.invalidate(xtreamSessionProvider),
         ),
       ),
     );
@@ -302,7 +297,7 @@ class _SeriesAll extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allSeriesProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -331,7 +326,7 @@ class _SeriesRecent extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allSeriesProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -343,19 +338,14 @@ class _SeriesSearchResults extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final all = ref.watch(sortedSeriesProvider);
-    final hidden = ref.watch(hiddenSeriesCategoriesProvider);
-    return all.when(
-      data: (items) {
-        final q = query.toLowerCase();
-        final filtered = items.where((s) => !hidden.contains(s.categoryId) && s.name.toLowerCase().contains(q)).toList();
-        if (filtered.isEmpty) return const Center(child: Text('Nessuna serie trovata.'));
-        return _posterGrid(filtered);
-      },
+    return ref.watch(seriesSearchProvider(query)).when(
+      data: (found) => found.isEmpty
+          ? const Center(child: Text('Nessuna serie trovata.'))
+          : _posterGrid(found),
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allSeriesProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -385,7 +375,7 @@ class _SeriesGrid extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allSeriesProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -413,13 +403,8 @@ class _SeriesPoster extends ConsumerWidget {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: SizedBox.expand(
-                    child: item.coverUrl != null
-                        ? CachedNetworkImage(
-                            imageUrl: item.coverUrl!,
-                            fit: BoxFit.cover,
-                            errorWidget: (_, _, _) => const _CoverFallback(),
-                          )
-                        : const _CoverFallback(),
+                    child: PosterImage(
+                        url: item.coverUrl, fallback: const _CoverFallback()),
                   ),
                 ),
                 // On TV this renders as a non-focusable badge (see FavoriteButton).

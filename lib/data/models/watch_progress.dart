@@ -99,6 +99,13 @@ class WatchProgress {
   /// zero. That is the "premo Riprendi e ricomincia da capo" report.
   bool get resumable => !finished && positionMs >= kMinResumeMs;
 
+  /// Lo stesso, come se l'avessi segnato "Visto" a mano adesso.
+  WatchProgress asMarked() => WatchProgress.fromMap({
+        ...toMap(),
+        'marked': true,
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      });
+
   Map<String, dynamic> toMap() => {
         'kind': kind.name,
         'vodId': vodId,

@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,6 +14,7 @@ import '../../../state/series_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/poster_image.dart';
 import '../../common/download_button.dart';
+import '../../common/error_retry.dart';
 import '../../common/glass_dropdown.dart';
 import '../../common/icon_action.dart';
 import '../../common/tv_focusable.dart';
@@ -32,6 +32,20 @@ class SeriesDetailScreen extends ConsumerStatefulWidget {
 class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
   int? _selectedSeason;
 
+  /// La stagione dell'ultimo episodio guardato; altrimenti la prima vera (la 0
+  /// sono gli speciali).
+  int _currentSeason(SeriesDetail series, List<int> seasons) {
+    final watched = ref
+        .read(watchProgressProvider)
+        .where((p) => p.seriesId == widget.seriesId && !p.marked)
+        .fold<WatchProgress?>(
+            null, (last, p) => last == null || p.updatedAt > last.updatedAt ? p : last);
+    for (final s in seasons) {
+      if (series.episodesBySeason[s]!.any((e) => e.id == watched?.episodeId)) return s;
+    }
+    return seasons.firstWhere((s) => s > 0, orElse: () => seasons.first);
+  }
+
   @override
   Widget build(BuildContext context) {
     final detail = ref.watch(seriesDetailProvider(widget.seriesId));
@@ -48,7 +62,7 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
           if (seasons.isEmpty) {
             return const Center(child: Text('Nessun episodio disponibile.'));
           }
-          _selectedSeason ??= seasons.first;
+          _selectedSeason ??= _currentSeason(series, seasons);
           final episodes = series.episodesBySeason[_selectedSeason] ?? const [];
 
           return ListView(
@@ -135,7 +149,10 @@ class _SeriesDetailScreenState extends ConsumerState<SeriesDetailScreen> {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('Errore: $error')),
+        error: (error, _) => ErrorRetry(
+          message: cleanError(error),
+          onRetry: () => ref.invalidate(seriesDetailProvider(widget.seriesId)),
+        ),
       ),
     );
   }
@@ -382,19 +399,13 @@ class _EpisodeTile extends ConsumerWidget {
                 child: SizedBox(
                   width: 128,
                   height: 72,
-                  child: image != null
-                      ? CachedNetworkImage(
-                          imageUrl: image,
-                          fit: BoxFit.cover,
-                          errorWidget: (_, _, _) => Container(
-                            color: AppColors.surface,
-                            child: const Icon(Icons.play_circle_outline, color: Colors.white54),
-                          ),
-                        )
-                      : Container(
-                          color: AppColors.surface,
-                          child: const Icon(Icons.play_circle_outline, color: Colors.white54),
-                        ),
+                  child: PosterImage(
+                    url: image,
+                    fallback: Container(
+                      color: AppColors.surface,
+                      child: const Icon(Icons.play_circle_outline, color: Colors.white54),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 14),

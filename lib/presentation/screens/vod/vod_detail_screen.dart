@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,6 +11,8 @@ import '../../../data/models/watch_progress.dart';
 import '../../../state/vod_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/download_button.dart';
+import '../../common/error_retry.dart';
+import '../../common/poster_image.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
 
@@ -50,12 +51,13 @@ class VodDetailScreen extends ConsumerWidget {
                       child: SizedBox(
                         width: 200,
                         height: 290,
-                        child: movie.posterUrl != null
-                            ? CachedNetworkImage(imageUrl: movie.posterUrl!, fit: BoxFit.cover)
-                            : Container(
-                                color: AppColors.surface,
-                                child: const Icon(Icons.movie_outlined, size: 40),
-                              ),
+                        child: PosterImage(
+                          url: movie.posterUrl,
+                          fallback: Container(
+                            color: AppColors.surface,
+                            child: const Icon(Icons.movie_outlined, size: 40),
+                          ),
+                        ),
                       ),
                     ),
                     if (progress != null) ...[
@@ -170,7 +172,10 @@ class VodDetailScreen extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('Errore: $error')),
+        error: (error, _) => ErrorRetry(
+          message: cleanError(error),
+          onRetry: () => ref.invalidate(vodDetailProvider(vodId)),
+        ),
       ),
     );
   }

@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 
 import '../../core/off_thread.dart';
 
+export '../models/json_utils.dart' show asPanelList;
+
 /// User-Agent sent to panels for API/playlist calls. Many Xtream panels
 /// filter out unknown agents (Dart's default is "Dart/x.x (dart:io)") while
 /// accepting the ones mainstream IPTV players send; okhttp is the HTTP stack
@@ -11,6 +13,12 @@ import '../../core/off_thread.dart';
 /// why a panel could answer the login handshake (expiry) but refuse the
 /// catalog actions.
 const String kPanelUserAgent = 'okhttp/4.12.0';
+
+/// Un indirizzo scritto a mano, spesso senza `http://` davanti.
+String withScheme(String url) {
+  final u = url.trim();
+  return u.contains('://') ? u : 'http://$u';
+}
 
 /// Dio client for panel calls: player-friendly User-Agent and timeouts sized
 /// for big catalogs on slow panels (Cloudflare-fronted ones have been seen
@@ -61,21 +69,20 @@ dynamic decodePanelJson(dynamic data) {
   return null;
 }
 
-/// [decodePanelJson] senza fermare l'interfaccia: un catalogo vero pesa decine
-/// di MB e decodificarlo lì si vede come uno scatto.
-Future<dynamic> decodePanelJsonAsync(dynamic data) async =>
-    data is String ? offThread(data.length, () => decodePanelJson(data)) : data;
-
-/// Returns the response as a List, tolerating panels whose PHP emits a JSON
-/// object with numeric keys ({"0": {...}, "1": {...}} — what json_encode does
-/// to a non-sequential array) instead of a plain array. Null when the data is
-/// neither shape.
-List<dynamic>? asPanelList(dynamic data) {
-  if (data is List) return data;
-  if (data is Map &&
-      data.isNotEmpty &&
-      data.keys.every((k) => int.tryParse(k.toString()) != null)) {
-    return data.values.toList();
+/// [decodePanelJson] dai byte, come li danno la rete e il disco. Di solito va
+/// diritto dai byte ai dati: un testo di decine di MB in mezzo è memoria che un
+/// Fire Stick non ha.
+dynamic decodePanelBytes(List<int> bytes) {
+  const utf8 = Utf8Decoder(allowMalformed: true);
+  try {
+    return utf8.fuse(const JsonDecoder()).convert(bytes);
+  } catch (_) {
+    return decodePanelJson(utf8.convert(bytes));
   }
-  return null;
 }
+
+/// Elabora [bytes] senza fermare l'interfaccia. ⚠️ [parse] può finire in un
+/// isolate: deve catturare solo dati semplici, mai una sessione.
+Future<T> parseOffThread<T>(List<int> bytes, T Function(List<int>) parse) =>
+    offThread(bytes.length, () => parse(bytes));
+

@@ -1,3 +1,5 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:broken_iptv/presentation/common/poster_image.dart';
@@ -24,6 +26,26 @@ void main() {
         reason: 'a local path from another device means nothing here');
     expect(PosterImage.usable('C:\\Users\\x\\p.jpg'), isFalse);
     expect(PosterImage.usable('ftp://x.example/p.jpg'), isFalse);
+  });
+
+  testWidgets('la copertina si decodifica a misura del riquadro, non intera', (tester) async {
+    Future<(int?, int?)> decoded(Size box) async {
+      await tester.pumpWidget(Center(
+        child: SizedBox.fromSize(
+          size: box,
+          child: const PosterImage(url: 'http://x.example/p.jpg', fallback: SizedBox()),
+        ),
+      ));
+      final image = tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage));
+      return (image.memCacheWidth, image.memCacheHeight);
+    }
+
+    // Lo schermo dei test ha 3 punti per punto logico.
+    expect(await decoded(const Size(100, 150)), (null, 512));
+    expect(await decoded(const Size(103, 154)), (null, 512), reason: 'a scatti');
+    expect(await decoded(const Size(128, 72)), (512, null));
+    expect(await decoded(Size.zero), (128, null));
+    await tester.pumpWidget(const SizedBox());
   });
 
   test('surrounding whitespace does not make a good URL unusable', () {

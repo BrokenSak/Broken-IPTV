@@ -29,10 +29,7 @@ class XtreamApiService {
   final Dio _dio;
 
   static String normalizeHost(String host) {
-    var h = host.trim();
-    if (!h.startsWith('http://') && !h.startsWith('https://')) {
-      h = 'http://$h';
-    }
+    var h = withScheme(host);
     while (h.endsWith('/')) {
       h = h.substring(0, h.length - 1);
     }

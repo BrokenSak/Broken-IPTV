@@ -13,17 +13,44 @@ typedef WantedTitle = ({String tmdbId, String title, String? original, int? year
 
 typedef _Key = ({String text, int? year});
 
-final _brackets = RegExp(r'[\[({|][^\])}|]*[\])}|]');
+// La barra racchiude un'etichetta solo in testa ("|IT| Dune"): in "IT | Dune | 4K"
+// in mezzo c'è il titolo.
+final _brackets = RegExp(r'^\s*\|[^|]*\||[\[({][^\])}]*[\])}]');
 final _bracketYear = RegExp(r'[\[(]\s*((?:19|20)\d{2})\s*[\])]');
 final _trailingYear = RegExp(r'^(.*\S)[\s\-–_.]+((?:19|20)\d{2})$');
-final _prefix = RegExp(r'^\s*(?:[A-Z0-9+]{2,5}(?:[\-/ ][A-Z0-9+]{2,5})?)\s*[\-–|:]\s+(?=\S)');
+final _prefix = RegExp(
+    r'^\s*(?:(?:ITA?|ENG?)\s*[\-–:|]\s*'
+    r'|[A-Z0-9+]{2,9}(?:[\-/ ][A-Z0-9+]{2,9})?\s*(?:[|•●▎✦★»]\s*|[\-–:]\s+))(?=\S)');
 final _quality = RegExp(
   r'\b(?:4k|8k|uhd|fhd|full ?hd|hdr10\+?|hdr|dv|hevc|h\.?26[45]|x26[45]|2160p|1080p|720p|480p|'
   r'web-?dl|web-?rip|blu-?ray|bd-?rip|dvd-?rip|hd-?cam|multi|dual audio)\b',
   caseSensitive: false,
 );
 final _upperTag = RegExp(r'\s(?:HD|SD|ITA|ENG|SUB|VOSE?|LAT|MULTI|CAM|TS)(?=\s|$)');
+final _tailTag =
+    RegExp(r'(?:[\s\-–_.|:]+(?:hd|sd|sub|ita|eng|multi))+$', caseSensitive: false);
+final _tail = RegExp(r'[\s\-–_.|:]+$');
+
+final _italianTag = RegExp(r'\b(?:ITA?|ITALIANO?)\b');
+final _poorTag = RegExp(r'\b(?:(?:HD-?)?(?:CAM|TS)|SUB|VOSE?)\b');
+final _foreignTag = RegExp(
+    r'^\W*(?:ENG?|UK|US|FR|DE|GER|ESP?|LAT|PT|BR|PL|TR|AR|RU|RO|NL|GR|AL|SE|DK|NO|FI|IN)'
+    r'\s*[\-–:|\])•●▎✦★»]');
+
+/// Fra più copie dello stesso titolo vince quella che ti aspetti: italiana, non
+/// ripresa in sala, non sottotitolata. Più è basso, meglio è.
+int _rank(String name) =>
+    (_poorTag.hasMatch(name) ? 4 : 0) +
+    (_foreignTag.hasMatch(name) ? 2 : 0) +
+    (_italianTag.hasMatch(name) ? 0 : 1);
+
+LibraryTitle _better(LibraryTitle? a, LibraryTitle b) =>
+    a == null || _rank(b.name) < _rank(a.name) ? b : a;
 final _notWord = RegExp(r'[^a-z0-9]+');
+final _notLetter = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+// Anche gli accenti scritti come segno a sé ("e" + "´").
+final _joiner = RegExp("['’`\u0300-\u036f]");
+final _accented = RegExp('[${_accents.keys.join()}]');
 
 const _accents = {
   'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'ç': 'c',
@@ -33,19 +60,19 @@ const _accents = {
 };
 
 /// Solo lettere e numeri, minuscoli e senza accenti.
-String foldTitle(String s) {
-  final out = StringBuffer();
-  for (final rune in s.toLowerCase().runes) {
-    final c = String.fromCharCode(rune);
-    out.write(_accents[c] ?? c);
-  }
-  // L'apostrofo unisce ("L'uomo"), tutto il resto separa.
-  return out
-      .toString()
-      .replaceAll(RegExp("['’`]"), '')
-      .replaceAll(_notWord, ' ')
-      .trim();
-}
+String foldTitle(String s) => _fold(s, _notWord);
+
+/// Come [foldTitle], ma tiene le lettere di ogni alfabeto: è per la ricerca,
+/// dove chi ha canali arabi o russi li scrive così.
+String foldForSearch(String s) => _fold(s, _notLetter);
+
+String _fold(String s, RegExp separator) => s
+    .toLowerCase()
+    .replaceAllMapped(_accented, (m) => _accents[m[0]]!)
+    // L'apostrofo unisce ("L'uomo"), tutto il resto separa.
+    .replaceAll(_joiner, '')
+    .replaceAll(separator, ' ')
+    .trim();
 
 /// Tutti i modi ragionevoli di leggere un nome di playlist.
 ///
@@ -62,24 +89,36 @@ Set<_Key> _keysOf(String name, int? knownYear) {
   }
 
   final bare = name.replaceAll(_brackets, ' ');
-  for (final start in {bare, bare.replaceFirst(_prefix, '')}) {
+  // Le etichette possono essere due: "IT - NF - Dune".
+  final once = bare.replaceFirst(_prefix, '');
+  for (final start in {bare, once, once.replaceFirst(_prefix, '')}) {
     var text = start.replaceAll(_quality, ' ');
-    // I tag in maiuscolo valgono solo in coda a un titolo che non è tutto
-    // maiuscolo: in "THE CAM GIRL" quelle sono parole.
+    // In un titolo tutto maiuscolo un'etichetta può essere una parola ("THE CAM
+    // GIRL"): lì vale solo in coda.
     if (text != text.toUpperCase()) text = text.replaceAll(_upperTag, ' ');
-    text = text.trim().replaceFirst(RegExp(r'[\s\-–_.|:]+$'), '');
-    add(text, year);
-    if (year == null) {
-      final m = _trailingYear.firstMatch(text);
-      if (m != null) add(m[1]!, int.parse(m[2]!));
+    text = text.trimRight().replaceFirst(_tail, '');
+    for (final t in {text, text.replaceFirst(_tailTag, '')}) {
+      add(t, year);
+      if (year == null) {
+        final m = _trailingYear.firstMatch(t);
+        if (m != null) add(m[1]!, int.parse(m[2]!));
+      }
     }
   }
   return keys;
 }
 
+/// Il titolo senza lingua, qualità ed etichette: uguale per tutte le copie dello
+/// stesso film.
+String bareTitle(String name) {
+  final key = _keysOf(name, null).lastOrNull;
+  return key == null ? foldForSearch(name) : '${key.text}|${key.year ?? ''}';
+}
+
 /// Per ogni titolo cercato, l'id corrispondente nella playlist (o null).
 List<String?> matchTitles(List<LibraryTitle> library, List<WantedTitle> wanted) {
-  final byTmdb = <String, String>{};
+  final byTmdb = <String, LibraryTitle>{};
+  final wantedIds = {for (final w in wanted) w.tmdbId};
   // Prima si guarda cosa serve, poi si scorre la playlist una volta: può avere
   // decine di migliaia di voci, i consigli sono poche centinaia.
   final needed = <String>{
@@ -91,7 +130,9 @@ List<String?> matchTitles(List<LibraryTitle> library, List<WantedTitle> wanted) 
   final byText = <String, List<({LibraryTitle item, int? year})>>{};
   for (final item in library) {
     final tmdb = item.tmdbId;
-    if (tmdb != null) byTmdb.putIfAbsent(tmdb, () => item.id);
+    if (tmdb != null && wantedIds.contains(tmdb)) {
+      byTmdb[tmdb] = _better(byTmdb[tmdb], item);
+    }
     for (final key in _keysOf(item.name, item.year)) {
       if (needed.contains(key.text)) {
         (byText[key.text] ??= []).add((item: item, year: key.year));
@@ -101,7 +142,7 @@ List<String?> matchTitles(List<LibraryTitle> library, List<WantedTitle> wanted) 
 
   return [
     for (final w in wanted)
-      byTmdb[w.tmdbId] ??
+      byTmdb[w.tmdbId]?.id ??
           _pick(byText[foldTitle(w.title)], w) ??
           (w.original == null ? null : _pick(byText[foldTitle(w.original!)], w)),
   ];
@@ -109,18 +150,21 @@ List<String?> matchTitles(List<LibraryTitle> library, List<WantedTitle> wanted) 
 
 String? _pick(List<({LibraryTitle item, int? year})>? candidates, WantedTitle w) {
   if (candidates == null) return null;
-  String? sameYear, unknownYear;
+  LibraryTitle? sameYear, unknownYear;
+  var otherYears = false;
   for (final c in candidates) {
+    // Stesso nome, ma il pannello sa che è un altro film.
+    if (c.item.tmdbId != null && c.item.tmdbId != w.tmdbId) continue;
     // Un anno di scarto è normale: uscita in patria e uscita in Italia.
-    if (c.year != null && w.year != null) {
-      if ((c.year! - w.year!).abs() <= 1) sameYear ??= c.item.id;
+    if (c.year == null || w.year == null) {
+      unknownYear = _better(unknownYear, c.item);
+    } else if ((c.year! - w.year!).abs() <= 1) {
+      sameYear = _better(sameYear, c.item);
     } else {
-      unknownYear ??= c.item.id;
+      otherYears = true;
     }
   }
-  if (sameYear != null) return sameYear;
   // Senza anno ci si fida del nome solo se è l'unico: con "Dune" del 1984 in
   // lista e un "Dune" senza data non si può sapere quale sia.
-  final otherYears = candidates.any((c) => c.year != null && w.year != null);
-  return otherYears ? null : unknownYear;
+  return (sameYear ?? (otherYears ? null : unknownYear))?.id;
 }

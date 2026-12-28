@@ -1,5 +1,12 @@
 import 'package:dio/dio.dart';
 
+/// Toglie gli indirizzi da un testo che finisce a schermo.
+///
+/// ⚠️ Con Xtream e M3U l'indirizzo ha dentro utente e password, e gli errori di
+/// rete lo ripetono per intero.
+String withoutUrls(String text) => text.replaceAll(
+    RegExp(r'(,\s*uri\s*=\s*)?\b[a-z][a-z0-9+.-]*://\S+', caseSensitive: false), '');
+
 /// Shared Italian message for a failed panel HTTP call (was duplicated in
 /// XtreamSession and XtreamApiService).
 String messageForDioError(DioException e) {
@@ -16,7 +23,7 @@ String messageForDioError(DioException e) {
     case DioExceptionType.badResponse:
       return 'Il server ha risposto con un errore (${e.response?.statusCode ?? '?'}).';
     default:
-      return 'Errore di connessione: ${e.message ?? describeConnectionError(e)}';
+      return 'Errore di connessione. ${describeConnectionError(e)}';
   }
 }
 
@@ -30,7 +37,7 @@ String messageForDioError(DioException e) {
 /// cause is the difference between "wrong link", "wrong network", and
 /// "certificato non valido su un device vecchio".
 String describeConnectionError(DioException e) {
-  final raw = (e.error?.toString() ?? e.message ?? '').trim();
+  final raw = withoutUrls(e.error?.toString() ?? e.message ?? '').trim();
   final lower = raw.toLowerCase();
 
   String hint;

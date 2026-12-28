@@ -1,3 +1,5 @@
+import '../data/models/xtream_category.dart';
+
 const _adultKeywords = [
   'xxx', 'porn', 'adult', 'adulti', 'adultos', 'erotic', 'erotik', 'brazzers',
   '+18', '18+', 'hardcore', 'hentai',
@@ -12,8 +14,17 @@ bool isAdultCategory(String name) {
   for (final k in _adultKeywords) {
     if (n.contains(k)) return true;
   }
-  return RegExp(r'\bsex\b').hasMatch(n);
+  return _adultTag.hasMatch(n);
 }
+
+final _adultTag = RegExp(r'\bsexy?\b|\bv\.?m\.?\s*18\b|\+\s*18\b|\b18\s*\+');
+
+/// Gli id delle categorie per adulti.
+///
+/// ⚠️ Di un elenco vuoto (il pannello che singhiozza) non si sa niente: chi
+/// chiama deve tenere nascosto, non concludere che non c'è porno.
+Set<String> adultCategoryIds(Iterable<XtreamCategory> categories) =>
+    {for (final c in categories) if (isAdultCategory(c.name)) c.id};
 
 /// Se un elemento salvato sul dispositivo (un preferito, un punto di ripresa)
 /// si può mostrare adesso.

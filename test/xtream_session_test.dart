@@ -7,7 +7,8 @@ import 'package:broken_iptv/data/services/epg_store.dart';
 import 'package:broken_iptv/data/services/xtream_session.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_ce/hive.dart';
+
+import 'catalog_cache_test.dart' show agePast;
 
 /// Minimal fake transport: hands every request to [handler] (which can also
 /// throw a DioException to simulate a network failure).
@@ -32,18 +33,9 @@ const _catsJson = '[{"category_id":"1","category_name":"Sport"}]';
 
 void main() {
   late Directory tmp;
-  late LazyBox<Map> box;
 
-  setUp(() async {
-    tmp = await Directory.systemTemp.createTemp('xtream_session_test');
-    Hive.init(tmp.path);
-    box = await Hive.openLazyBox<Map>('catalog_cache');
-  });
-
-  tearDown(() async {
-    await Hive.deleteFromDisk();
-    await tmp.delete(recursive: true);
-  });
+  setUp(() => tmp = Directory.systemTemp.createTempSync('xtream_session_test'));
+  tearDown(() => tmp.deleteSync(recursive: true));
 
   XtreamSession session(_FakeAdapter adapter) {
     return XtreamSession(
@@ -51,7 +43,7 @@ void main() {
       username: 'u',
       password: 'p',
       dio: Dio()..httpClientAdapter = adapter,
-      cache: CatalogCache(box),
+      cache: CatalogCache(tmp),
     );
   }
 
@@ -130,7 +122,7 @@ void main() {
       username: 'u',
       password: 'p',
       dio: Dio()..httpClientAdapter = adapter,
-      cache: CatalogCache(box),
+      cache: CatalogCache(tmp),
       epgStore: EpgStore(fetch: () async => utf8.encode(xml)),
     );
 
@@ -142,17 +134,31 @@ void main() {
   });
 
   test('network failure falls back to a stale cache entry', () async {
-    // Seed an entry older than the TTL under the real key.
-    await box.put('http://panel.test|u|get_live_categories|', {
-      'ts': DateTime.now()
-          .subtract(const Duration(hours: 30))
-          .millisecondsSinceEpoch,
-      'body': _catsJson,
-    });
-    final adapter = _FakeAdapter(
-        (o) => throw DioException.connectionError(requestOptions: o, reason: 'down'));
-    final cats = await session(adapter).getLiveCategories();
-    expect(cats.single.name, 'Sport');
-    expect(adapter.calls, 1); // it did try the network first
+    final adapter = _FakeAdapter((o) => ResponseBody.fromString(_catsJson, 200));
+    await session(adapter).getLiveCategories();
+    agePast(tmp, const Duration(hours: 30));
+
+    adapter.handler =
+        (o) => throw DioException.connectionError(requestOptions: o, reason: 'down');
+    final offline = session(adapter);
+    expect((await offline.getLiveCategories()).single.name, 'Sport');
+    expect(offline.servedOldCopy, isTrue);
+    expect(adapter.calls, 2); // it did try the network first
+  });
+
+  test('un catalogo vero passa da un isolate, all\'andata e dal disco', () async {
+    // Sopra i 256 KB: se nell'isolate finisse la sessione, qui esploderebbe.
+    final adapter = _FakeAdapter((o) => ResponseBody.fromString(
+        jsonEncode([
+          for (var i = 0; i < 5000; i++)
+            {'stream_id': i, 'name': 'Perché il film numero $i', 'category_id': '1'}
+        ]),
+        200));
+    expect((await session(adapter).getVodStreams()).last.name, 'Perché il film numero 4999');
+    expect(await session(adapter).getVodStreams(), hasLength(5000));
+    expect(adapter.calls, 1);
+
+    adapter.handler = (o) => ResponseBody.fromString('<html>${'x' * 300000}</html>', 200);
+    await expectLater(session(adapter).getSeries(), throwsA(isA<XtreamSessionException>()));
   });
 }

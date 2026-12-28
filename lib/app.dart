@@ -49,7 +49,12 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
     _lifecycle = AppLifecycleListener(
       onResume: _onResume,
       // Su Windows la finestra ridotta a icona è "nascosta", mai "in pausa".
-      onHide: () => ref.read(adultLockProvider.notifier).lock(),
+      onHide: () {
+        // Con la scheda di un titolo per adulti aperta, richiudere il gruppo
+        // non basta.
+        if (ref.read(adultLockProvider).unlocked) appRouter.go('/home');
+        ref.read(adultLockProvider.notifier).lock();
+      },
       onPause: () =>
           unawaited(ref.read(syncProvider.notifier).syncIfChanged(leaving: true)),
     );

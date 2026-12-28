@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/adult_filter.dart';
 import '../core/no_retry.dart';
 import '../data/models/vod_item.dart';
 import '../data/models/xtream_category.dart';
@@ -32,20 +31,6 @@ final allVodProvider = FutureProvider<List<VodItem>>((ref) async {
   return repo.getAllItems();
 }, retry: mai);
 
-/// Set of adult VOD category ids (for filtering aggregate views).
-final adultVodCategoryIdsProvider = FutureProvider<Set<String>>((ref) async {
-  final cats = await ref.watch(vodCategoriesProvider.future);
-  return {for (final c in cats) if (isAdultCategory(c.name)) c.id};
-}, retry: mai);
-
-/// Set of adult VOD stream ids, so Preferiti/Continua can drop porn items even
-/// though they only store an id. Empty until the catalog is loaded (non-blocking).
-final adultVodIdsProvider = FutureProvider<Set<String>>((ref) async {
-  final adultCats = await ref.watch(adultVodCategoryIdsProvider.future);
-  if (adultCats.isEmpty) return const {};
-  final all = await ref.watch(allVodProvider.future);
-  return {for (final v in all) if (adultCats.contains(v.categoryId)) v.streamId};
-}, retry: mai);
 
 /// Derived from [allVodProvider] so the full-catalog download happens once
 /// (it used to fire its own parallel getAllItems() on screen open).

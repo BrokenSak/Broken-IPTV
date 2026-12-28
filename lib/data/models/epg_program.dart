@@ -3,22 +3,13 @@ import 'dart:convert';
 class EpgProgram {
   const EpgProgram({
     required this.title,
-    required this.description,
     required this.start,
     required this.end,
   });
 
   final String title;
-  final String description;
   final DateTime start;
   final DateTime end;
-
-  bool get isLive {
-    final now = DateTime.now();
-    return now.isAfter(start) && now.isBefore(end);
-  }
-
-  bool get isPast => DateTime.now().isAfter(end);
 
   static const _placeholderPhrases = [
     'epg non disponibile',
@@ -67,7 +58,6 @@ class EpgProgram {
     final endTs = _asInt(json['stop_timestamp']);
     return EpgProgram(
       title: _decodeBase64(json['title']),
-      description: _decodeBase64(json['description']),
       start: startTs != null
           ? DateTime.fromMillisecondsSinceEpoch(startTs * 1000)
           : DateTime.now(),
@@ -76,4 +66,37 @@ class EpgProgram {
           : DateTime.now(),
     );
   }
+}
+
+/// Il ritardo più lungo che si riconosce ("+18" è un'altra cosa), e quindi
+/// quanto passato tiene la guida.
+const kMaxTimeshiftHours = 6;
+
+/// Quante ore è in ritardo un canale "+1", dal suo nome.
+///
+/// Il più staccato dal numero vale solo se è staccato anche dal nome: "Rai 1 + 1"
+/// sì, "Discovery+ 4K" no.
+int timeshiftHours(String channelName) {
+  final m = RegExp(r'(?:\+|\s\+\s)(\d{1,2})h?\b', caseSensitive: false)
+      .firstMatch(channelName);
+  final hours = int.tryParse(m?[1] ?? '') ?? 0;
+  return hours <= kMaxTimeshiftHours ? hours : 0;
+}
+
+/// Il programma in onda adesso su [channelName], con gli orari di quel canale:
+/// un "+1" trasmette quello che la guida dà un'ora fa. Null se non c'è;
+/// con [orNext] vale il prossimo, mai uno già finito.
+EpgProgram? programNow(List<EpgProgram> epg, String channelName, {bool orNext = false}) {
+  final late = Duration(hours: timeshiftHours(channelName));
+  final at = DateTime.now().subtract(late);
+  EpgProgram? found;
+  for (final p in epg) {
+    if (!p.end.isAfter(at)) continue;
+    if (p.start.isAfter(at) && !orNext) break;
+    found = p;
+    break;
+  }
+  if (found == null || late == Duration.zero) return found;
+  return EpgProgram(
+      title: found.title, start: found.start.add(late), end: found.end.add(late));
 }

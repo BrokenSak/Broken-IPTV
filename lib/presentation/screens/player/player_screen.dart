@@ -922,17 +922,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   Episode? _findNextEpisode() {
     final seriesId = widget.seriesId;
-    if (seriesId == null || _currentEpisodeId == null) return null;
-    final detail = ref.read(seriesDetailProvider(seriesId)).value;
-    if (detail == null) return null;
-
-    final seasons = detail.episodesBySeason.keys.toList()..sort();
-    final ordered = <Episode>[
-      for (final season in seasons) ...detail.episodesBySeason[season]!,
-    ];
-    final index = ordered.indexWhere((e) => e.id == _currentEpisodeId);
-    if (index < 0 || index + 1 >= ordered.length) return null;
-    return ordered[index + 1];
+    if (seriesId == null) return null;
+    return ref.read(seriesDetailProvider(seriesId)).value?.after(_currentEpisodeId);
   }
 
   void _playNextEpisode() {

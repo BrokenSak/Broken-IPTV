@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/services/dio_error_utils.dart';
 import 'tv_focusable.dart';
 
 /// Full-screen error placeholder with a Retry action, used by the catalog
@@ -53,6 +54,6 @@ class ErrorRetry extends StatelessWidget {
 /// Strips the Dart "Exception:" prefix for cleaner display of our
 /// exception messages.
 String cleanError(Object error) {
-  final text = error.toString();
-  return text.replaceFirst(RegExp(r'^Exception:\s*'), '');
+  final text = error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+  return withoutUrls(text);
 }

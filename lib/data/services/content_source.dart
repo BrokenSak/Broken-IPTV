@@ -49,10 +49,9 @@ abstract class ContentSource {
   Future<SeriesDetail> getSeriesInfo(String seriesId);
   String seriesEpisodeUrl(String episodeId, String containerExtension);
 
-  /// Butta i cataloghi salvati, così il prossimo caricamento viene dalla rete.
-  Future<void> clearCatalogCache();
+  /// La rete non ha dato qualcosa e si è servita la copia salvata.
+  bool get servedOldCopy;
 
   // Account
-  Future<DateTime?> getExpiryDate();
   Future<AccountInfo?> getAccountInfo();
 }

@@ -83,6 +83,32 @@ void main() {
     expect(find.text('Film Test'), findsOneWidget);
   });
 
+  testWidgets('Indietro chiude la ricerca, poi la sezione', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [vodRepositoryProvider.overrideWith((ref) async => FakeVodRepository())],
+      child: MaterialApp(
+        theme: AppTheme.dark,
+        home: const Scaffold(body: Text('casa')),
+        onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => const VodScreen()),
+      ),
+    ));
+    tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/film');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'test');
+    await tester.pumpAndSettle();
+    expect(find.text('Film Test'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(VodScreen), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('casa'), findsOneWidget);
+  });
+
   testWidgets('Series screen shows categories and series', (WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(

@@ -14,6 +14,7 @@ import '../../../state/catalog_refresh.dart';
 import '../../../state/home_providers.dart';
 import '../../../state/live_providers.dart'
     show expiryDateProvider, liveCategoriesProvider;
+import '../../../state/profile_providers.dart';
 import '../../../state/series_providers.dart' show seriesCategoriesProvider;
 import '../../../state/sync_providers.dart';
 import '../../../state/vod_providers.dart' show vodCategoriesProvider;
@@ -68,7 +69,11 @@ class HomeScreen extends ConsumerWidget {
         leading: tvBackButton(context),
         titleSpacing: 20,
         centerTitle: true,
-        title: Row(
+        // Rimpicciolisce: con "PROVA" accanto, o caratteri grandi, su un telefono
+        // non ci sta.
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             const AppLogo(size: 30),
@@ -97,6 +102,7 @@ class HomeScreen extends ConsumerWidget {
               ),
             ],
           ],
+        ),
         ),
         actions: [
           TvIconButton(
@@ -134,8 +140,12 @@ class HomeScreen extends ConsumerWidget {
                 // Le tre porte in cima, abbastanza basse da far vedere che sotto
                 // c'è altro.
                 final tileHeight = (constraints.maxHeight * 0.24).clamp(72.0, 150.0);
-                return ListView(
+                // Tutta costruita, non a pezzi come una lista: scorrendo, le righe
+                // smontate farebbero ripartire quello che guardano.
+                return SingleChildScrollView(
                   padding: const EdgeInsets.only(bottom: 20),
+                  child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
@@ -166,13 +176,14 @@ class HomeScreen extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    const ContinueRow(),
-                    const _Recommendations(),
+                    const RepaintBoundary(child: ContinueRow()),
+                    const RepaintBoundary(child: _Recommendations()),
                     const SizedBox(height: 16),
                     const _ExpiryLine(),
                     const SizedBox(height: 8),
                     Center(child: _RefreshButton()),
                   ],
+                  ),
                 );
               },
             ),
@@ -189,10 +200,11 @@ class _Recommendations extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final rows = ref.watch(homeRowsProvider);
-    final ready = rows.value ?? const <HomeRow>[];
+    final home = ref.watch(homeRowsProvider);
+    final mine = home.value?.playlist == ref.watch(selectedProfileIdProvider);
+    final ready = mine ? home.value?.rows ?? const <HomeRow>[] : const <HomeRow>[];
     if (ready.isEmpty) {
-      return rows.isLoading
+      return home.isLoading
           ? const Padding(
               padding: EdgeInsets.all(28),
               child: Text(
@@ -286,7 +298,8 @@ class _ExpiryLine extends ConsumerWidget {
         return Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text(
-            'Abbonamento valido fino al ${formatExpiry(date)}',
+            '${date.isAfter(DateTime.now()) ? 'Abbonamento valido fino al' : 'Abbonamento scaduto il'} '
+            '${formatExpiry(date)}',
             textAlign: TextAlign.center,
             style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
           ),

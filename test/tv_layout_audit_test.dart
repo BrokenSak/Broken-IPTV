@@ -288,7 +288,7 @@ void main() {
       ];
       await _auditScreen(tester, const HomeScreen(), name: 'Home piena', overrides: [
         updateCheckProvider.overrideWith((ref) async => null),
-        homeRowsProvider.overrideWith((ref) async => rows),
+        homeRowsProvider.overrideWith((ref) async => (playlist: null, rows: rows)),
       ]);
       // Col telecomando: giù riga per riga fino in fondo, e a destra dentro una riga.
       Future<void> press(LogicalKeyboardKey key) async {
@@ -308,7 +308,7 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           updateCheckProvider.overrideWith((ref) async => null),
-          homeRowsProvider.overrideWith((ref) async => rows),
+          homeRowsProvider.overrideWith((ref) async => (playlist: null, rows: rows)),
         ],
         child: _shell(const HomeScreen()),
       ));

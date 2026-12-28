@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -16,7 +17,7 @@ class StorageService {
   static const favoritesBoxName = 'favorites';
   static const watchProgressBoxName = 'watch_progress';
   static const credentialsBoxName = 'credentials';
-  static const catalogCacheBoxName = 'catalog_cache';
+
   static const downloadsBoxName = 'downloads';
   static const tombstonesBoxName = 'sync_tombstones';
   static const adultBoxName = 'adult_flags';
@@ -30,9 +31,8 @@ class StorageService {
   /// filesystem; this box only tracks their state/progress/paths.
   static late Box<Map> downloadsBox;
 
-  /// Raw catalog responses (see CatalogCache). Lazy: payloads can be several
-  /// MB per profile, so they are read from disk on demand, never kept in RAM.
-  static late LazyBox<Map> catalogCacheBox;
+  /// Cataloghi e guide scaricati, una cartella per playlist (vedi CatalogCache).
+  static late Directory catalogs;
 
   /// When a favourite or a "continua a guardare" entry was deleted, keyed
   /// `fav:<key>` / `prog:<key>` → epoch ms. Without these a removal would be
@@ -56,24 +56,26 @@ class StorageService {
   /// going through [Hive.initFlutter], which needs path_provider's platform
   /// channel and isn't available in a widget-test host.
   static Future<void> init({String? testPath}) async {
+    // ⚠️ La copia di prova scrive in una sottocartella sua: su Windows le due
+    // copie condividono la cartella, e senza questo aprirebbe i box di quella
+    // vera (playlist, codice di sincronizzazione, preferiti).
+    final String home;
     if (testPath != null) {
-      Hive.init(testPath);
+      Hive.init(home = testPath);
+    } else if (Platform.isWindows) {
+      Hive.init(home = await _windowsDirectory());
     } else {
-      // ⚠️ La copia di prova scrive in una sottocartella sua: su Windows le due
-      // copie condividono la cartella, e senza questo aprirebbe i box di quella
-      // vera (playlist, codice di sincronizzazione, preferiti).
-      if (Platform.isWindows) {
-        Hive.init(await _windowsDirectory());
-      } else {
-        await Hive.initFlutter(kDataSubdirectory);
-      }
+      await Hive.initFlutter(kDataSubdirectory);
+      home = _ours(await getApplicationDocumentsDirectory());
     }
+    catalogs = Directory('$home${Platform.pathSeparator}catalogs');
+    if (testPath == null) unawaited(_dropOldCaches());
     profilesBox = await Hive.openBox<Map>(profilesBoxName);
     prefsBox = await Hive.openBox(prefsBoxName);
     favoritesBox = await Hive.openBox<Map>(favoritesBoxName);
     watchProgressBox = await Hive.openBox<Map>(watchProgressBoxName);
     credentialsBox = await Hive.openBox<String>(credentialsBoxName);
-    catalogCacheBox = await Hive.openLazyBox<Map>(catalogCacheBoxName);
+
     downloadsBox = await Hive.openBox<Map>(downloadsBoxName);
     tombstonesBox = await Hive.openBox<int>(tombstonesBoxName);
     adultBox = await Hive.openBox<bool>(adultBoxName);
@@ -87,7 +89,7 @@ class StorageService {
         favoritesBox.flush(),
         watchProgressBox.flush(),
         credentialsBox.flush(),
-        catalogCacheBox.flush(),
+
         downloadsBox.flush(),
         tombstonesBox.flush(),
         adultBox.flush(),
@@ -99,11 +101,28 @@ class StorageService {
     favoritesBoxName,
     watchProgressBoxName,
     credentialsBoxName,
-    catalogCacheBoxName,
     downloadsBoxName,
     tombstonesBoxName,
     adultBoxName,
   ];
+
+  /// Fino alla 1.18 i cataloghi stavano in un box Hive, arrivato anche a 400 MB,
+  /// e le guide in file sciolti.
+  static Future<void> _dropOldCaches() async {
+    try {
+      await Hive.deleteBoxFromDisk(_oldCatalogs);
+      await for (final f in (await getApplicationSupportDirectory()).list()) {
+        final name = f.uri.pathSegments.last;
+        if (f is File && name.startsWith('epg_') && name.endsWith('.xml')) await f.delete();
+      }
+    } catch (_) {}
+  }
+
+  static const _oldCatalogs = 'catalog_cache';
+
+  static String _ours(Directory d) => kDataSubdirectory == null
+      ? d.path
+      : '${d.path}${Platform.pathSeparator}$kDataSubdirectory';
 
   /// `%APPDATA%`, non più Documenti: quella cartella spesso la sincronizza
   /// OneDrive, che così si prendeva anche le password della playlist (e teneva
@@ -113,11 +132,8 @@ class StorageService {
   static Future<String> _windowsDirectory() async {
     final portable = Portable.dataPath;
     if (portable != null) return portable;
-    String of(Directory d) => kDataSubdirectory == null
-        ? d.path
-        : '${d.path}${Platform.pathSeparator}$kDataSubdirectory';
-    final target = of(await getApplicationSupportDirectory());
-    await moveBoxes(from: of(await getApplicationDocumentsDirectory()), to: target);
+    final target = _ours(await getApplicationSupportDirectory());
+    await moveBoxes(from: _ours(await getApplicationDocumentsDirectory()), to: target);
     return target;
   }
 
@@ -139,7 +155,7 @@ class StorageService {
       await f.copy('$to$sep${f.uri.pathSegments.last}');
     }
     await done.create();
-    for (final f in old) {
+    for (final f in [...old, File('$from$sep$_oldCatalogs.hive')]) {
       for (final leftover in [f, File(f.path.replaceFirst(RegExp(r'hive$'), 'lock'))]) {
         try {
           if (await leftover.exists()) await leftover.delete();

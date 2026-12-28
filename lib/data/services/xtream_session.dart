@@ -14,6 +14,47 @@ import 'panel_http.dart';
 import 'request_throttle.dart';
 import 'xtream_api_service.dart';
 
+/// Gli elementi di un elenco del pannello.
+///
+/// ⚠️ A response that is not a list means the panel returned an error/HTML page
+/// instead of data — usually a temporary block or a connection-limit hit — so
+/// surface it rather than show empty.
+List<T> _readList<T>(List<int> bytes, T Function(Map<String, dynamic>) fromJson) {
+  final data = decodePanelBytes(bytes);
+  final list = data is Map && data.isEmpty ? const [] : asPanelList(data);
+  if (list == null) throw XtreamSessionException(_whyNoList(data));
+  return [
+    for (final e in list)
+      if (e is Map<String, dynamic>) fromJson(e),
+  ];
+}
+
+String _whyNoList(dynamic data) {
+  final user = data is Map ? asStringMap(data['user_info']) : const {};
+  if ('${user['status']}'.toLowerCase() == 'expired') {
+    return 'L\'abbonamento risulta scaduto.';
+  }
+  if ('${user['auth']}' == '0') {
+    return 'Il pannello non riconosce utente o password: controllali in Modifica playlist.';
+  }
+  return 'Il server non ha restituito dati validi. '
+      'Potrebbe aver raggiunto il limite di connessioni o bloccato '
+      'temporaneamente l\'accesso. Riprova tra qualche minuto.';
+}
+
+/// Una pagina di blocco al posto della guida lancia; una guida vuota no, è la
+/// risposta giusta per i canali che non ce l'hanno.
+List<EpgProgram> _readShortEpg(List<int> bytes) {
+  final data = decodePanelBytes(bytes);
+  if (data is! Map && data is! List) {
+    throw XtreamSessionException('Guida non disponibile.');
+  }
+  return [
+    for (final e in (data is Map ? asPanelList(data['epg_listings']) : null) ?? const [])
+      if (e is Map<String, dynamic>) EpgProgram.fromJson(e),
+  ];
+}
+
 /// An authenticated Xtream Codes session for a specific profile. Unlike
 /// [XtreamApiService] (used only for the stateless "test connection" check),
 /// this holds the credentials and is used for every actual data call once a
@@ -48,153 +89,105 @@ class XtreamSession implements ContentSource {
   /// the cache is written) share one network hit.
   final _inflight = <String, Future<dynamic>>{};
 
-  /// Catalog actions worth caching on disk: big, slow on some panels, and
-  /// stable across a session.
-  static const _catalogActions = {
-    'get_live_categories',
-    'get_live_streams',
-    'get_vod_categories',
-    'get_vod_streams',
-    'get_series_categories',
-    'get_series',
-  };
+  @override
+  bool servedOldCopy = false;
 
   /// Short disk cache for the per-channel EPG too: re-entering a screen (or
   /// relaunching the app) must not re-fire hundreds of `get_short_epg` calls.
   static const _epgTtl = Duration(minutes: 15);
+
+  /// Per quanto un elenco arrivato vuoto si considera un guasto del pannello.
+  static const _emptyIsFault = Duration(days: 7);
 
   /// One global pacer for the EPG calls (see [RequestThrottle]): grids fire
   /// them in bursts while scrolling, and panel flood protection blocks
   /// accounts for exactly that pattern. Account info stays always-fresh.
   static final _epgThrottle = RequestThrottle();
 
-  /// How long a cached response for [action] stays valid; null = don't cache.
-  Duration? _cacheTtlFor(String action) {
-    if (_catalogActions.contains(action)) return CatalogCache.ttl;
-    if (action == 'get_short_epg') return _epgTtl;
-    return null;
-  }
+  String _key(String action, Map<String, String> extra) =>
+      '$host|$username|$action|${extra.entries.map((e) => '${e.key}=${e.value}').join('&')}';
 
-  /// Whether a decoded payload is worth persisting (an error/challenge page
-  /// must never poison the cache). Catalogs are list-shaped; the EPG is a
-  /// map ({"epg_listings": [...]}) — an empty one is fine to cache too, so
-  /// guideless channels don't get re-queried on every visit.
-  bool _persistable(String action, dynamic decoded) {
-    if (action == 'get_short_epg') return decoded is Map || decoded is List;
-    return asPanelList(decoded) != null;
-  }
+  /// Single-flight per key: identical concurrent calls share one request.
+  // NB: the cleanup callback must have a BLOCK body — `=> map.remove(k)`
+  // returns the removed future and whenComplete would then wait for it,
+  // i.e. the future would wait for itself (deadlock: every call hung).
+  Future<T> _once<T>(String key, Future<T> Function() run) =>
+      (_inflight[key] ??= run().whenComplete(() {
+        _inflight.remove(key);
+      })) as Future<T>;
 
-  // No password in the cache key: the box is plain on disk.
-  String _cacheKey(String action, Map<String, String>? extra) {
-    // NB: build a fresh growable list — `const [] ..sort()` throws
-    // "Cannot modify an unmodifiable list" (broke every no-extra call).
-    final params = [
-      if (extra != null)
-        for (final e in extra.entries) '${e.key}=${e.value}',
-    ]..sort();
-    return '$host|$username|$action|${params.join('&')}';
-  }
-
-  /// Drops this profile's cached catalogs ("Aggiorna lista" calls this so the
-  /// refresh really hits the panel).
-  @override
-  Future<void> clearCatalogCache() async {
-    await _cache?.clearPrefix('$host|$username|');
-  }
-
-  Future<dynamic> _call(String action, [Map<String, String>? extra]) {
-    final cache = _cache;
-    final ttl = _cacheTtlFor(action);
-    if (cache == null || ttl == null) {
-      return _fetch(action, extra, null, null, '');
-    }
-    final cacheKey = _cacheKey(action, extra);
-    // Single-flight per key: identical concurrent calls share one request.
-    // NB: the cleanup callback must have a BLOCK body — `=> map.remove(k)`
-    // returns the removed future and whenComplete would then wait for it,
-    // i.e. the future would wait for itself (deadlock: every call hung).
-    return _inflight[cacheKey] ??=
-        _fetch(action, extra, cache, ttl, cacheKey).whenComplete(() {
-      _inflight.remove(cacheKey);
-    });
-  }
-
-  Future<dynamic> _fetch(
-    String action,
-    Map<String, String>? extra,
-    CatalogCache? cache,
-    Duration? ttl,
-    String cacheKey,
-  ) async {
-    final cacheable = cache != null;
-
-    // Fresh cache hit → skip the network entirely (slow panels take tens of
-    // seconds per catalog call; see CatalogCache).
-    if (cacheable) {
-      final hit = await cache.fresh(cacheKey, maxAge: ttl);
-      if (hit != null) return await decodePanelJsonAsync(hit);
+  /// The raw answer to [action], as bytes: many Xtream panels return JSON with a
+  /// non-JSON Content-Type (e.g. text/html), so decoding it is on us.
+  Future<List<int>> _download(String action, [Map<String, String> extra = const {}]) async {
+    Future<List<int>> get() async {
+      final response = await _dio.get<List<int>>(
+        '$host/player_api.php',
+        queryParameters: {
+          'username': username,
+          'password': password,
+          if (action.isNotEmpty) 'action': action,
+          ...extra,
+        },
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return response.data ?? const [];
     }
 
-    dynamic body;
     try {
-      // Force a plain-string response and decode JSON ourselves: many Xtream
-      // panels return JSON with a non-JSON Content-Type (e.g. text/html), and
-      // Dio would then hand back the raw String instead of a Map/List. That
-      // made expiry/account come back empty and catalogs look empty — all
-      // silently. decodePanelJson also survives BOMs and PHP warnings printed
-      // before the payload.
-      Future<Response<dynamic>> doGet() => _dio.get(
-            '$host/player_api.php',
-            queryParameters: {
-              'username': username,
-              'password': password,
-              if (action.isNotEmpty) 'action': action,
-              ...?extra,
-            },
-            options: Options(responseType: ResponseType.plain),
-          );
       // EPG bursts get paced; everything else goes straight out.
-      final response = action == 'get_short_epg'
-          ? await _epgThrottle.run(doGet)
-          : await doGet();
-      body = response.data;
+      return await (action == 'get_short_epg' ? _epgThrottle.run(get) : get());
     } on DioException catch (e) {
-      // Network failure with any cached copy (even stale): serve the cache
-      // instead of an empty catalog / error screen.
-      if (cacheable) {
-        final stale = await cache.anyAge(cacheKey);
-        if (stale != null) return await decodePanelJsonAsync(stale);
-      }
       throw XtreamSessionException(messageForDioError(e));
     }
-
-    final decoded = await decodePanelJsonAsync(body);
-    if (cacheable) {
-      if (body is String && _persistable(action, decoded)) {
-        await cache.put(cacheKey, body);
-      } else if (!_persistable(action, decoded)) {
-        // Invalid response (block page, connection-limit error): prefer the
-        // stale cached copy over surfacing an error.
-        final stale = await cache.anyAge(cacheKey);
-        if (stale != null) return await decodePanelJsonAsync(stale);
-      }
-    }
-    return decoded;
   }
 
-  /// Coerces a "list" endpoint response to a List (tolerating the numeric-keys
-  /// object shape some panels emit). A response with neither shape means the
-  /// panel returned an error/HTML page instead of data — usually a temporary
-  /// block or a connection-limit hit — so surface it rather than show empty.
-  List<dynamic> _requireList(dynamic data) {
-    final list = asPanelList(data);
-    if (list == null) {
-      throw XtreamSessionException(
-        'Il server non ha restituito dati validi. '
-        'Potrebbe aver raggiunto il limite di connessioni o bloccato '
-        'temporaneamente l\'accesso. Riprova tra qualche minuto.',
-      );
+  /// Un oggetto del pannello (il conto, la scheda di un film o di una serie).
+  Future<Map<String, dynamic>?> _object(String action,
+      [Map<String, String> extra = const {}]) async {
+    final data = await parseOffThread(await _download(action, extra), decodePanelBytes);
+    return data is Map<String, dynamic> ? data : null;
+  }
+
+  /// Un catalogo intero, o una sua categoria: dal disco finché è fresco (slow
+  /// panels take tens of seconds per catalog call; see [CatalogCache]).
+  Future<List<T>> _list<T>(String action, T Function(Map<String, dynamic>) fromJson,
+      [String? categoryId]) {
+    final extra = {'category_id': ?categoryId};
+    final key = _key(action, extra);
+    return _once(key, () => _fetchList(action, extra, key, _reader(fromJson)));
+  }
+
+  /// Statico: così non cattura la sessione, che in un isolate non può entrare.
+  static List<T> Function(List<int>) _reader<T>(T Function(Map<String, dynamic>) fromJson) =>
+      (bytes) => _readList(bytes, fromJson);
+
+  Future<List<T>> _fetchList<T>(String action, Map<String, String> extra, String key,
+      List<T> Function(List<int>) parse) async {
+    final fresh = await _cache?.read(key, parse, maxAge: CatalogCache.ttl);
+    if (fresh != null) return fresh;
+
+    XtreamSessionException? failure;
+    var list = <T>[];
+    try {
+      final bytes = await _download(action, extra);
+      list = await parseOffThread(bytes, parse);
+      if (list.isNotEmpty) {
+        await _cache?.put(key, bytes);
+        return list;
+      }
+    } on XtreamSessionException catch (e) {
+      failure = e;
     }
+    // Rete giù, pagina di blocco, o un elenco che il pannello manda vuoto per
+    // qualche minuto: meglio la copia di prima. Vuoto da una settimana, invece,
+    // è vuoto davvero.
+    final old =
+        await _cache?.read(key, parse, maxAge: failure == null ? _emptyIsFault : null);
+    if (old != null) {
+      servedOldCopy = true;
+      return old;
+    }
+    if (failure != null) throw failure;
     return list;
   }
 
@@ -205,26 +198,13 @@ class XtreamSession implements ContentSource {
     return int.tryParse(v.toString());
   }
 
-  /// Account expiry date (from user_info.exp_date), or null if unlimited/unknown.
-  @override
-  Future<DateTime?> getExpiryDate() async {
-    final data = await _call('');
-    if (data is! Map) return null;
-    final userInfo = data['user_info'];
-    if (userInfo is! Map) return null;
-    final ts = _asIntStatic(userInfo['exp_date']);
-    if (ts == null || ts == 0) return null;
-    return DateTime.fromMillisecondsSinceEpoch(ts * 1000);
-  }
-
   /// Full account/subscription info for the Account panel (expiry, connection
   /// limits, trial flag, server) from user_info + server_info.
   @override
   Future<AccountInfo?> getAccountInfo() async {
-    final data = await _call('');
-    if (data is! Map) return null;
-    final u = asStringMapOrNull(data['user_info']);
-    final s = asStringMapOrNull(data['server_info']);
+    final data = await _object('');
+    final u = asStringMapOrNull(data?['user_info']);
+    final s = asStringMapOrNull(data?['server_info']);
     if (u == null) return null;
 
     DateTime? toDate(dynamic v) {
@@ -256,25 +236,12 @@ class XtreamSession implements ContentSource {
   }
 
   @override
-  Future<List<XtreamCategory>> getLiveCategories() async {
-    final data = await _call('get_live_categories');
-    return _requireList(data)
-        .whereType<Map>()
-        .map((e) => XtreamCategory.fromJson(e.cast<String, dynamic>()))
-        .toList();
-  }
+  Future<List<XtreamCategory>> getLiveCategories() =>
+      _list('get_live_categories', XtreamCategory.fromJson);
 
   @override
-  Future<List<Channel>> getLiveStreams({String? categoryId}) async {
-    final data = await _call(
-      'get_live_streams',
-      categoryId != null ? {'category_id': categoryId} : null,
-    );
-    return (asPanelList(data) ?? const [])
-        .whereType<Map>()
-        .map((e) => Channel.fromJson(e.cast<String, dynamic>()))
-        .toList();
-  }
+  Future<List<Channel>> getLiveStreams({String? categoryId}) =>
+      _list('get_live_streams', Channel.fromJson, categoryId);
 
   @override
   Future<List<EpgProgram>> getShortEpg(String streamId, {int limit = 20}) async {
@@ -284,121 +251,92 @@ class XtreamSession implements ContentSource {
     // XMLTV or this channel isn't in it.
     final store = _epgStore;
     if (store != null && await store.ensureLoaded()) {
-      final epgId = await _epgChannelIdOf(streamId);
+      final ids = await _epgIds();
+      final epgId = ids[streamId];
       if (epgId != null) {
         final programs = store.programsFor(epgId, limit: limit);
-        if (programs != null && programs.isNotEmpty) return programs;
+        if (programs != null) return programs;
+      } else if (ids.isNotEmpty) {
+        // È il pannello a dire che questo canale non ha guida: chiederla
+        // sarebbe una chiamata a vuoto per ogni riquadro.
+        return const [];
       }
     }
 
-    final data = await _call('get_short_epg', {
-      'stream_id': streamId,
-      'limit': limit.toString(),
+    final extra = {'stream_id': streamId, 'limit': '$limit'};
+    final key = _key('get_short_epg', extra);
+    return _once(key, () async {
+      final fresh = await _cache?.read(key, _readShortEpg, maxAge: _epgTtl);
+      if (fresh != null) return fresh;
+      final bytes = await _download('get_short_epg', extra);
+      final programs = _readShortEpg(bytes);
+      await _cache?.put(key, bytes);
+      return programs;
     });
-    if (data is! Map) return const [];
-    final listings = asPanelList(data['epg_listings']);
-    if (listings == null) return const [];
-    return listings
-        .whereType<Map>()
-        .map((e) => EpgProgram.fromJson(e.cast<String, dynamic>()))
-        .toList();
   }
 
   /// Maps a live stream id to its `epg_channel_id` using the (disk-cached)
   /// full channel list; memoized so concurrent tiles share one lookup.
-  Future<String?> _epgChannelIdOf(String streamId) {
-    final future = _epgIdMap ??= () async {
-      try {
-        final channels = await getLiveStreams();
-        return {
-          for (final c in channels)
-            if (c.epgChannelId != null && c.epgChannelId!.isNotEmpty)
-              c.streamId: c.epgChannelId!,
-        };
-      } catch (_) {
-        return <String, String>{};
-      }
-    }();
-    return future.then((map) => map[streamId]);
-  }
+  Future<Map<String, String>> _epgIds() => _epgIdMap ??= () async {
+        try {
+          return {
+            for (final c in await getLiveStreams()) c.streamId: ?c.epgChannelId,
+          };
+        } catch (_) {
+          _epgIdMap = null; // Un errore passeggero non vale tutta la sessione.
+          return const <String, String>{};
+        }
+      }();
 
   @override
-  Future<List<XtreamCategory>> getVodCategories() async {
-    final data = await _call('get_vod_categories');
-    return _requireList(data)
-        .whereType<Map>()
-        .map((e) => XtreamCategory.fromJson(e.cast<String, dynamic>()))
-        .toList();
-  }
+  Future<List<XtreamCategory>> getVodCategories() =>
+      _list('get_vod_categories', XtreamCategory.fromJson);
 
   @override
-  Future<List<VodItem>> getVodStreams({String? categoryId}) async {
-    final data = await _call(
-      'get_vod_streams',
-      categoryId != null ? {'category_id': categoryId} : null,
-    );
-    return (asPanelList(data) ?? const [])
-        .whereType<Map>()
-        .map((e) => VodItem.fromJson(e.cast<String, dynamic>()))
-        .toList();
-  }
+  Future<List<VodItem>> getVodStreams({String? categoryId}) =>
+      _list('get_vod_streams', VodItem.fromJson, categoryId);
 
   @override
   Future<VodDetail> getVodInfo(String vodId) async {
-    final data = await _call('get_vod_info', {'vod_id': vodId});
-    if (data is! Map) {
-      throw XtreamSessionException('Dettagli film non disponibili.');
-    }
-    return VodDetail.fromJson(vodId, data.cast<String, dynamic>());
+    final data = await _object('get_vod_info', {'vod_id': vodId});
+    if (data == null) throw XtreamSessionException('Dettagli film non disponibili.');
+    return VodDetail.fromJson(vodId, data);
   }
 
   @override
-  Future<List<XtreamCategory>> getSeriesCategories() async {
-    final data = await _call('get_series_categories');
-    return _requireList(data)
-        .whereType<Map>()
-        .map((e) => XtreamCategory.fromJson(e.cast<String, dynamic>()))
-        .toList();
-  }
+  Future<List<XtreamCategory>> getSeriesCategories() =>
+      _list('get_series_categories', XtreamCategory.fromJson);
 
   @override
-  Future<List<SeriesItem>> getSeries({String? categoryId}) async {
-    final data = await _call(
-      'get_series',
-      categoryId != null ? {'category_id': categoryId} : null,
-    );
-    return (asPanelList(data) ?? const [])
-        .whereType<Map>()
-        .map((e) => SeriesItem.fromJson(e.cast<String, dynamic>()))
-        .toList();
-  }
+  Future<List<SeriesItem>> getSeries({String? categoryId}) =>
+      _list('get_series', SeriesItem.fromJson, categoryId);
 
   @override
   Future<SeriesDetail> getSeriesInfo(String seriesId) async {
-    final data = await _call('get_series_info', {'series_id': seriesId});
-    if (data is! Map) {
-      throw XtreamSessionException('Dettagli serie non disponibili.');
-    }
-    return SeriesDetail.fromJson(seriesId, data.cast<String, dynamic>());
+    final data = await _object('get_series_info', {'series_id': seriesId});
+    if (data == null) throw XtreamSessionException('Dettagli serie non disponibili.');
+    return SeriesDetail.fromJson(seriesId, data);
   }
 
-  @override
-  String vodStreamUrl(String streamId, String containerExtension) {
-    return '$host/movie/$username/$password/$streamId.$containerExtension';
-  }
+  /// Con `Uri` e non a mano: un `#`, un `?` o una `/` nella password
+  /// spezzerebbero l'indirizzo.
+  String _streamUrl(String kind, String file) =>
+      '$host/${Uri(pathSegments: [kind, username, password, file]).path}';
 
   @override
-  String seriesEpisodeUrl(String episodeId, String containerExtension) {
-    return '$host/series/$username/$password/$episodeId.$containerExtension';
-  }
+  String vodStreamUrl(String streamId, String containerExtension) =>
+      _streamUrl('movie', '$streamId.$containerExtension');
+
+  @override
+  String seriesEpisodeUrl(String episodeId, String containerExtension) =>
+      _streamUrl('series', '$episodeId.$containerExtension');
 
   // Raw MPEG-TS is a continuous live stream (the .m3u8 variant is often a
   // short VOD-like window that stops after ~30s), so default live playback
   // to .ts to keep it running indefinitely.
   @override
-  String liveStreamUrl(String streamId, {String ext = 'ts'}) {
-    return '$host/live/$username/$password/$streamId.$ext';
-  }
+  String liveStreamUrl(String streamId, {String ext = 'ts'}) =>
+      _streamUrl('live', '$streamId.$ext');
 }
 
 class XtreamSessionException implements Exception {

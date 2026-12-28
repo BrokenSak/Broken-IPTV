@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../../core/off_thread.dart';
 import '../models/epg_program.dart';
+import 'catalog_cache.dart';
+import 'panel_http.dart';
 
 /// Parses an XMLTV document (plain or gzipped bytes) into programmes per
 /// channel id, keeping only a now−6h … now+36h window (and optionally only
@@ -42,13 +44,13 @@ Map<String, List<EpgProgram>> parseXmltv(
 
 class _XmltvParser implements Sink<String> {
   _XmltvParser({this.onlyChannels, DateTime? from, DateTime? to})
-      : _from = from ?? DateTime.now().subtract(const Duration(hours: 6)),
+      : _from = from ?? DateTime.now().subtract(const Duration(hours: kMaxTimeshiftHours)),
         _to = to ?? DateTime.now().add(const Duration(hours: 36));
 
   static final _programme =
       RegExp(r'<programme\b([^>]*)>(.*?)</programme>', dotAll: true);
   static final _title = RegExp(r'<title[^>]*>(.*?)</title>', dotAll: true);
-  static final _desc = RegExp(r'<desc[^>]*>(.*?)</desc>', dotAll: true);
+
 
   final Set<String>? onlyChannels;
   final DateTime _from;
@@ -91,7 +93,6 @@ class _XmltvParser implements Sink<String> {
     final title = _unescape(_title.firstMatch(body)?.group(1) ?? '').trim();
     (_byChannel[channel] ??= []).add(EpgProgram(
       title: title.isEmpty ? 'Programma' : title,
-      description: _unescape(_desc.firstMatch(body)?.group(1) ?? '').trim(),
       start: start,
       end: stop,
     ));
@@ -201,49 +202,53 @@ class EpgStore {
     });
   }
 
-  static Future<Map<String, List<EpgProgram>>> _parse(List<int> bytes) =>
-      offThread(bytes.length, () => parseXmltvBytes(bytes));
-
   Future<bool> _load() async {
     _reloadAt = null;
-    // 1. Fresh file cache.
-    try {
-      final f = _cacheFile;
-      if (f != null && await f.exists()) {
-        final age = DateTime.now().difference(await f.lastModified());
-        if (age < ttl) {
-          final parsed = await _parse(await f.readAsBytes());
-          if (parsed.isNotEmpty) {
-            _byChannel = parsed;
-            return true;
-          }
-        }
-      }
-    } catch (_) {}
+    if (await _fromFile(ttl) || await _fromNetwork()) return true;
+    // Il pannello non la dà: quella di ieri copre ancora oggi, e senza si
+    // tornerebbe a chiederla canale per canale.
+    if (_byChannel == null) await _fromFile(const Duration(hours: 36));
+    return false;
+  }
 
-    // 2. Network (one request for the whole guide).
+  Future<bool> _fromFile(Duration maxAge) async {
+    final file = _cacheFile;
+    return file != null &&
+        _use(await readCached(file, parseXmltvBytes, maxAge: maxAge));
+  }
+
+  /// One request for the whole guide.
+  Future<bool> _fromNetwork() async {
     try {
       final bytes = await _fetch();
-      if (bytes == null || bytes.isEmpty) return false;
-      final parsed = await _parse(bytes);
-      if (parsed.isEmpty) return false;
-      _byChannel = parsed;
-      try {
-        await _cacheFile?.writeAsBytes(bytes, flush: true);
-      } catch (_) {}
+      if (bytes == null || !_use(await parseOffThread(bytes, parseXmltvBytes))) return false;
+      final file = _cacheFile;
+      if (file != null) unawaited(writeCached(file, bytes));
       return true;
     } catch (_) {
       return false;
     }
   }
 
+  bool _use(Map<String, List<EpgProgram>>? guide) {
+    if (guide == null || guide.isEmpty) return false;
+    _byChannel = guide;
+    return true;
+  }
+
   /// Current + upcoming programmes for [epgChannelId], or null when the bulk
   /// guide has nothing for that channel (caller decides whether to fall back).
+  ///
+  /// Davanti restano quelli finiti da poco, che [limit] non conta: un canale
+  /// "+1" sta trasmettendo quelli.
   List<EpgProgram>? programsFor(String epgChannelId, {int limit = 20}) {
-    final all = _byChannel?[epgChannelId];
-    if (all == null || all.isEmpty) return null;
     final now = DateTime.now();
-    final upcoming = all.where((p) => p.end.isAfter(now)).take(limit).toList();
-    return upcoming.isNotEmpty ? upcoming : null;
+    final from = now.subtract(const Duration(hours: kMaxTimeshiftHours));
+    final recent = [
+      for (final p in _byChannel?[epgChannelId] ?? const <EpgProgram>[])
+        if (p.end.isAfter(from)) p,
+    ];
+    final ended = recent.where((p) => !p.end.isAfter(now)).length;
+    return ended == recent.length ? null : recent.take(ended + limit).toList();
   }
 }

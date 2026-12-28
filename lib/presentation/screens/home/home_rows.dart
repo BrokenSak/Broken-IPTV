@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -95,41 +98,104 @@ class RecommendationRow extends ConsumerWidget {
   }
 }
 
-class _PosterRow extends StatelessWidget {
+class _PosterRow extends StatefulWidget {
   const _PosterRow({required this.title, required this.count, required this.itemBuilder});
 
   final String title;
   final int count;
   final IndexedWidgetBuilder itemBuilder;
 
+  @override
+  State<_PosterRow> createState() => _PosterRowState();
+}
+
+class _PosterRowState extends State<_PosterRow> {
+  final _scroll = ScrollController();
+
   /// Lo spazio dell'anello del telecomando, che sporge dal riquadro.
   static double get _margin => TvFocusable.ringSpace + 6;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _page(int direction) {
+    final p = _scroll.position;
+    _scroll.animateTo(
+      (p.pixels + direction * p.viewportDimension * 0.8).clamp(0.0, p.maxScrollExtent),
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final width = GridMetrics.posterExtent;
     // Copertina 2:3, poi barra e una riga di titolo (che cresce col testo).
     final height = width * 1.5 + 14 + MediaQuery.textScalerOf(context).scale(20);
-    return Column(
+    final row = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-          child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
+              ),
+              // Col mouse una riga orizzontale non scorre: la rotella muove la
+              // pagina.
+              if (Platform.isWindows)
+                for (final (icon, name, direction) in const [
+                  (Icons.chevron_left, 'Precedenti', -1),
+                  (Icons.chevron_right, 'Successivi', 1),
+                ])
+                  ExcludeFocus(
+                    child: IconButton(
+                      icon: Icon(icon),
+                      tooltip: name,
+                      color: AppColors.textSecondary,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _page(direction),
+                    ),
+                  ),
+            ],
+          ),
         ),
         SizedBox(
           height: height + _margin * 2,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            padding: EdgeInsets.symmetric(horizontal: 20, vertical: _margin),
-            itemCount: count,
-            separatorBuilder: (_, _) => SizedBox(width: GridMetrics.spacing),
-            itemBuilder: (context, index) =>
-                SizedBox(width: width, child: itemBuilder(context, index)),
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context)
+                .copyWith(dragDevices: PointerDeviceKind.values.toSet()),
+            child: ListView.separated(
+              controller: _scroll,
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: EdgeInsets.symmetric(horizontal: 20, vertical: _margin),
+              itemCount: widget.count,
+              separatorBuilder: (_, _) => SizedBox(width: GridMetrics.spacing),
+              itemBuilder: (context, index) =>
+                  SizedBox(width: width, child: widget.itemBuilder(context, index)),
+            ),
           ),
         ),
       ],
+    );
+    // Risalendo col telecomando si scorre quanto basta a vedere il riquadro, e
+    // il titolo della riga resterebbe fuori.
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onFocusChange: (inside) {
+        if (inside) {
+          Scrollable.ensureVisible(context,
+              alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+        }
+      },
+      child: row,
     );
   }
 }

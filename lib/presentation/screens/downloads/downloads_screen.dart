@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +8,7 @@ import '../../../state/downloads_providers.dart';
 import '../../../data/models/watch_progress.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/icon_action.dart';
+import '../../common/poster_image.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
 
@@ -75,13 +75,7 @@ class _DownloadTile extends ConsumerWidget {
             child: SizedBox(
               width: 108,
               height: 64,
-              child: item.imageUrl != null
-                  ? CachedNetworkImage(
-                      imageUrl: item.imageUrl!,
-                      fit: BoxFit.cover,
-                      errorWidget: (_, _, _) => const _Thumb(),
-                    )
-                  : const _Thumb(),
+              child: PosterImage(url: item.imageUrl, fallback: const _Thumb()),
             ),
           ),
           const SizedBox(width: 12),

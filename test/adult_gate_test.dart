@@ -114,19 +114,19 @@ void main() {
 
   group('il cancello', () {
     test('mentre il catalogo tace un titolo mai visto resta fuori', () {
-      const cancello = AdultGate(tipo: AdultMemory.vod, adultIds: null);
+      const cancello = AdultGate(tipo: AdultMemory.vod, catalogo: null);
       expect(cancello.ammette('77'), isFalse);
       expect(cancello.incerto('77'), isTrue);
     });
 
     test('quando il catalogo parla il verdetto resta scritto', () {
-      const conCatalogo = AdultGate(tipo: AdultMemory.vod, adultIds: {'77'});
+      const conCatalogo = AdultGate(tipo: AdultMemory.vod, catalogo: {'77': true, '10': false});
       expect(conCatalogo.ammette('77'), isFalse);
       expect(conCatalogo.ammette('10'), isTrue);
 
       // Avvio successivo: il catalogo non ha ancora risposto, ma ce lo
       // ricordiamo — il film normale si vede subito, il porno no.
-      const senzaCatalogo = AdultGate(tipo: AdultMemory.vod, adultIds: null);
+      const senzaCatalogo = AdultGate(tipo: AdultMemory.vod, catalogo: null);
       expect(senzaCatalogo.ammette('10'), isTrue);
       expect(senzaCatalogo.ammette('77'), isFalse);
       expect(senzaCatalogo.incerto('10'), isFalse);
@@ -135,22 +135,22 @@ void main() {
     test('quello che sappiamo vale solo per la playlist di allora', () {
       // Lo stesso numero è un film diverso su un pannello diverso: quello che
       // ha detto la playlist A non assolve niente sulla playlist B.
-      const AdultGate(tipo: AdultMemory.vod, adultIds: {}, profilo: 'A').ammette('9');
+      const AdultGate(tipo: AdultMemory.vod, catalogo: {'9': false}, profilo: 'A').ammette('9');
       expect(AdultMemory.verdetto('A', AdultMemory.vod, '9'), isFalse);
       expect(AdultMemory.verdetto('B', AdultMemory.vod, '9'), isNull);
       expect(
-        const AdultGate(tipo: AdultMemory.vod, adultIds: null, profilo: 'B').ammette('9'),
+        const AdultGate(tipo: AdultMemory.vod, catalogo: null, profilo: 'B').ammette('9'),
         isFalse,
       );
     });
 
     test('ogni tipo ha la sua memoria', () {
-      const AdultGate(tipo: AdultMemory.vod, adultIds: {'5'}).ammette('5');
+      const AdultGate(tipo: AdultMemory.vod, catalogo: {'5': true}).ammette('5');
       expect(AdultMemory.verdetto('', AdultMemory.vod, '5'), isTrue);
       // Stesso id, ma è una serie: non ne sappiamo niente.
       expect(AdultMemory.verdetto('', AdultMemory.series, '5'), isNull);
       expect(
-        const AdultGate(tipo: AdultMemory.series, adultIds: null).ammette('5'),
+        const AdultGate(tipo: AdultMemory.series, catalogo: null).ammette('5'),
         isFalse,
       );
     });

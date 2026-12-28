@@ -8,6 +8,7 @@ import '../../../core/track_labels.dart';
 import '../../../core/fullscreen.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui_mode.dart';
+import '../../../data/models/epg_program.dart';
 import '../../../state/live_providers.dart';
 import '../../../state/player_settings_providers.dart';
 import '../../common/tv_focusable.dart';
@@ -66,8 +67,8 @@ class PlayerTopBar extends ConsumerWidget {
     if (streamId != null) {
       final epg = ref.watch(shortEpgProvider(streamId!)).value;
       if (epg != null && epg.isNotEmpty) {
-        final live = epg.where((p) => p.isLive).toList();
-        if (live.isNotEmpty) epgLine = live.first.title;
+        ref.watch(minuteProvider);
+        epgLine = programNow(epg, title ?? '')?.title;
       }
     }
 

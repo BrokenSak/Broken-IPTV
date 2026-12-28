@@ -2,14 +2,18 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/adult_filter.dart';
 import '../core/no_retry.dart';
 import '../core/off_thread.dart';
 import '../core/title_match.dart';
 import '../core/under_test.dart';
 import '../data/models/series_item.dart';
 import '../data/models/vod_item.dart';
+import '../data/models/xtream_category.dart';
 import '../data/services/discover_service.dart';
 import 'catalog_refresh.dart';
+import 'live_providers.dart' show xtreamSessionProvider;
+import 'profile_providers.dart';
 import 'series_providers.dart';
 import 'sync_providers.dart';
 import 'vod_providers.dart';
@@ -106,7 +110,7 @@ List<HomeRow> buildHomeRows({
     final seen = <String>{};
     final unique = [
       for (final c in cards)
-        if (seen.add(foldTitle(c.title))) c,
+        if (seen.add(bareTitle(c.title))) c,
     ];
     if (unique.length < kHomeRowMin) return;
     rows.add(HomeRow(title: title, cards: unique.take(kHomeRowMax).toList()));
@@ -147,41 +151,54 @@ final discoverProvider = FutureProvider<List<DiscoverSection>>((ref) {
   return ref.watch(discoverServiceProvider).load(endpoint);
 }, retry: mai);
 
+/// Le righe, e la playlist per cui valgono: i numeri dei titoli cambiano da una
+/// all'altra, e quelle di prima aprirebbero altri film.
+typedef HomeRows = ({String? playlist, List<HomeRow> rows});
+
 /// Le righe della Home.
 ///
 /// ⚠️ I cataloghi si leggono **uno alla volta** e mai durante un aggiornamento:
 /// l'abbonamento concede una connessione sola, e l'aggiornamento li sta già
 /// scaricando.
-final homeRowsProvider = FutureProvider<List<HomeRow>>((ref) async {
+final homeRowsProvider = FutureProvider<HomeRows>((ref) async {
+  final playlist = ref.watch(selectedProfileIdProvider);
   final refreshing = ref.watch(catalogRefreshingProvider.select((s) => s.inCorso));
   // Resta "in caricamento" (con le righe di prima in vista): quando finisce,
   // questo provider riparte da capo.
-  if (refreshing) return Completer<List<HomeRow>>().future;
+  if (refreshing) return Completer<HomeRows>().future;
+  // Basta la sessione a dire quando rifarle: guardando anche i cataloghi si
+  // ripartirebbe da capo a ognuno che arriva.
+  ref.watch(xtreamSessionProvider);
+
   // L'aggiornamento automatico parte appena la Home si disegna: gli si dà modo
   // di alzare la bandiera.
   await null;
-  if (!ref.mounted) return const [];
 
   Future<List<T>> visible<T>(
+    FutureProvider<List<XtreamCategory>> categories,
     FutureProvider<List<T>> items,
-    FutureProvider<Set<String>> adult,
     String Function(T) category,
   ) async {
     try {
-      final hidden = await ref.watch(adult.future);
-      final all = await ref.watch(items.future);
+      if (!ref.mounted) return const [];
+      final cats = await ref.read(categories.future);
+      if (cats.isEmpty || !ref.mounted) return const [];
+      final hidden = adultCategoryIds(cats);
+      final all = await ref.read(items.future);
       return [for (final i in all) if (!hidden.contains(category(i))) i];
     } catch (_) {
       return const [];
     }
   }
 
-  final movies = await visible(allVodProvider, adultVodCategoryIdsProvider, (m) => m.categoryId);
+  final movies = await visible(vodCategoriesProvider, allVodProvider, (m) => m.categoryId);
   final series =
-      await visible(allSeriesProvider, adultSeriesCategoryIdsProvider, (s) => s.categoryId);
-  if (movies.isEmpty && series.isEmpty) return const [];
+      await visible(seriesCategoriesProvider, allSeriesProvider, (s) => s.categoryId);
+  if (!ref.mounted || movies.isEmpty && series.isEmpty) {
+    return (playlist: playlist, rows: const <HomeRow>[]);
+  }
   final discover = await ref.watch(discoverProvider.future);
-  return _build(movies, series, discover);
+  return (playlist: playlist, rows: await _build(movies, series, discover));
 }, retry: mai);
 
 /// Fuori dal provider: la funzione spedita all'isolate non deve portarsi dietro

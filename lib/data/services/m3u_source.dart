@@ -1,6 +1,5 @@
 import 'package:dio/dio.dart';
 
-import '../../core/off_thread.dart';
 import '../models/channel.dart';
 import '../models/epg_program.dart';
 import '../models/series_item.dart';
@@ -8,6 +7,7 @@ import '../models/vod_item.dart';
 import '../models/xtream_category.dart';
 import 'catalog_cache.dart';
 import 'content_source.dart';
+import 'dio_error_utils.dart';
 import 'epg_store.dart';
 import 'm3u_parser.dart';
 import 'panel_http.dart';
@@ -35,8 +35,8 @@ class M3uSource implements ContentSource {
 
   Future<M3uPlaylist>? _playlist;
 
-  /// L'indirizzo contiene le credenziali: nella chiave ne va solo l'impronta.
-  late final String _cacheKey = m3uCacheKey(m3uUrl);
+  @override
+  bool servedOldCopy = false;
 
   /// Fetches and parses the playlist (single-flight; a failure is retried).
   Future<M3uPlaylist> ensureLoaded() => _playlist ??= _load().onError((Object e, st) {
@@ -45,33 +45,32 @@ class M3uSource implements ContentSource {
       });
 
   Future<M3uPlaylist> _load() async {
-    final fresh = await _cache?.fresh(_cacheKey);
-    if (fresh != null) return _parse(fresh);
+    final fresh = await _cache?.read(m3uUrl, parseM3uBytes, maxAge: CatalogCache.ttl);
+    if (fresh != null) return fresh;
     try {
-      final resp = await _dio.get<String>(
-        m3uUrl,
-        options: Options(responseType: ResponseType.plain),
-      );
-      final text = resp.data ?? '';
-      // Una pagina d'errore non deve prendere il posto della lista buona.
-      if (!text.contains('#EXTINF')) {
-        throw Exception('Il link non contiene una playlist M3U.');
-      }
-      final playlist = await _parse(text);
-      await _cache?.put(_cacheKey, text);
+      final bytes = await _download();
+      final playlist = await parseOffThread(bytes, parseM3uBytes);
+      await _cache?.put(m3uUrl, bytes);
       return playlist;
     } catch (_) {
-      final stale = await _cache?.anyAge(_cacheKey);
-      if (stale != null) return _parse(stale);
-      rethrow;
+      final old = await _cache?.read(m3uUrl, parseM3uBytes);
+      if (old == null) rethrow;
+      servedOldCopy = true;
+      return old;
     }
   }
 
-  static Future<M3uPlaylist> _parse(String text) =>
-      offThread(text.length, () => parseM3u(text));
-
-  @override
-  Future<void> clearCatalogCache() async => _cache?.clearPrefix(_cacheKey);
+  Future<List<int>> _download() async {
+    try {
+      final response = await _dio.get<List<int>>(
+        m3uUrl,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return response.data ?? const [];
+    } on DioException catch (e) {
+      throw Exception(messageForDioError(e));
+    }
+  }
 
   static List<XtreamCategory> _categories(Iterable<String> groups) =>
       [for (final g in groups.toSet()) XtreamCategory(id: g, name: g)];
@@ -156,8 +155,6 @@ class M3uSource implements ContentSource {
   String seriesEpisodeUrl(String episodeId, String containerExtension) =>
       _urls[episodeId] ?? '';
 
-  @override
-  Future<DateTime?> getExpiryDate() async => null;
 
   @override
   Future<AccountInfo?> getAccountInfo() async {

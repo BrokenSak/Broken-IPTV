@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:broken_iptv/data/models/xtream_profile.dart';
+import 'package:broken_iptv/data/services/catalog_cache.dart';
 import 'package:broken_iptv/data/services/storage_service.dart';
 import 'package:broken_iptv/presentation/screens/profiles/add_profile_screen.dart';
 import 'package:broken_iptv/presentation/screens/settings/settings_screen.dart';
@@ -25,7 +26,7 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('broken_iptv_edit');
     await StorageService.init(testPath: dir.path);
     await StorageService.profilesBox.put(profile.id, profile.toMap());
-    await StorageService.catalogCacheBox.put('p1:x', {'data': 'vecchio'});
+    await CatalogCache.of('p1').put('x', [1]);
     await credentials.savePassword(profile.id, 'segreta');
   });
 
@@ -74,7 +75,7 @@ void main() {
     expect(saved.id, 'p1');
     expect(saved.host, 'http://nuovo.tv:8080');
     expect(await credentials.getPassword('p1'), 'segreta');
-    expect(StorageService.catalogCacheBox.isEmpty, isTrue,
+    expect(StorageService.catalogs.existsSync(), isFalse,
         reason: 'i cataloghi del vecchio indirizzo non devono restare');
   });
 }

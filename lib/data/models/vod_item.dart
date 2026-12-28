@@ -43,12 +43,10 @@ class VodItem {
 
   factory VodItem.fromJson(Map<String, dynamic> json) => VodItem(
         streamId: json['stream_id'].toString(),
-        name: (json['name'] as String?)?.trim() ?? 'Film',
+        name: asText(json['name']) ?? 'Film',
         categoryId: (json['category_id'] ?? '').toString(),
-        posterUrl: (json['stream_icon'] as String?)?.trim().isNotEmpty == true
-            ? json['stream_icon'] as String
-            : null,
-        containerExtension: json['container_extension'] as String?,
+        posterUrl: asText(json['stream_icon']),
+        containerExtension: asText(json['container_extension']),
         rating: _asDouble(json['rating']),
         added: _asInt(json['added']),
         year: asYear(json['year'] ?? json['releaseDate'] ?? json['release_date']),
@@ -86,15 +84,15 @@ class VodDetail {
     final movieData = asStringMap(json['movie_data']);
     return VodDetail(
       streamId: streamId,
-      name: (info['name'] as String?) ?? (movieData['name'] as String?) ?? 'Film',
-      posterUrl: info['movie_image'] as String?,
-      plot: info['plot'] as String?,
-      genre: info['genre'] as String?,
-      releaseDate: info['releasedate'] as String?,
-      cast: info['cast'] as String?,
-      director: info['director'] as String?,
+      name: asText(info['name']) ?? asText(movieData['name']) ?? 'Film',
+      posterUrl: asText(info['movie_image']) ?? asText(info['cover_big']),
+      plot: asText(info['plot']) ?? asText(info['description']),
+      genre: asText(info['genre']),
+      releaseDate: asText(info['releasedate']) ?? asText(info['release_date']),
+      cast: asText(info['cast']),
+      director: asText(info['director']),
       rating: VodItem._asDouble(info['rating']),
-      containerExtension: (movieData['container_extension'] as String?) ?? 'mp4',
+      containerExtension: asText(movieData['container_extension']) ?? 'mp4',
     );
   }
 }

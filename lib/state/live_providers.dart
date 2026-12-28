@@ -1,12 +1,9 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
 
-import '../core/adult_filter.dart';
 import '../core/no_retry.dart';
-import '../core/stable_hash.dart';
 import '../data/models/channel.dart';
 import '../data/models/epg_program.dart';
 import '../data/models/xtream_category.dart';
@@ -17,7 +14,6 @@ import '../data/services/content_source.dart';
 import '../data/services/epg_store.dart';
 import '../data/services/m3u_source.dart';
 import '../data/services/panel_http.dart';
-import '../data/services/storage_service.dart';
 import '../data/services/xtream_api_service.dart';
 import '../data/services/xtream_session.dart';
 import 'profile_providers.dart';
@@ -50,17 +46,15 @@ final xtreamSessionProvider = FutureProvider<ContentSource?>((ref) async {
   final profile = mine(ref.read(profilesProvider));
   if (profile == null) return null;
 
+  // Disk cache for the catalogs: instant loads on slow panels and an offline
+  // fallback (see CatalogCache).
+  final cache = CatalogCache.of(profileId);
   if (profile.isM3u) {
     final epgUrl = profile.epgUrl?.trim() ?? '';
     final source = M3uSource(
-      m3uUrl: profile.m3uUrl ?? profile.host,
-      cache: CatalogCache(StorageService.catalogCacheBox),
-      epgStore: epgUrl.isEmpty
-          ? null
-          : EpgStore(
-              fetch: () => _downloadGuide(epgUrl),
-              cacheFile: await _guideFile('m3u_${stableHash(epgUrl)}'),
-            ),
+      m3uUrl: withScheme(profile.m3uUrl ?? profile.host),
+      cache: cache,
+      epgStore: epgUrl.isEmpty ? null : _guide(cache, withScheme(epgUrl)),
     );
     await source.load();
     return source;
@@ -69,38 +63,26 @@ final xtreamSessionProvider = FutureProvider<ContentSource?>((ref) async {
   final password = await ref.watch(profileRepositoryProvider).getPassword(profileId);
   if (password == null) return null;
 
-  final host = XtreamApiService.normalizeHost(profile.host);
   final username = profile.username;
-
-  // Bulk EPG (xmltv.php): the whole guide in ONE request, cached on a file
-  // per profile — instead of one get_short_epg per visible channel tile.
-  final epgStore = EpgStore(
-    fetch: () => _downloadGuide('$host/xmltv.php',
-        query: {'username': username, 'password': password}),
-    cacheFile: await _guideFile('$host|$username'),
-  );
-
   return XtreamSession(
     host: profile.host,
     username: username,
     password: password,
-    // Disk cache for the catalog calls: instant loads on slow panels and an
-    // offline fallback (see CatalogCache).
-    cache: CatalogCache(StorageService.catalogCacheBox),
-    epgStore: epgStore,
+    cache: cache,
+    epgStore: _guide(
+      cache,
+      '${XtreamApiService.normalizeHost(profile.host)}/xmltv.php',
+      {'username': username, 'password': password},
+    ),
   );
 }, retry: mai);
 
-/// Dove tenere la guida di una playlist; null se non c'è una cartella (test).
-Future<File?> _guideFile(String owner) async {
-  try {
-    final dir = await getApplicationSupportDirectory();
-    final safe = owner.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-    return File('${dir.path}${Platform.pathSeparator}epg_$safe.xml');
-  } catch (_) {
-    return null;
-  }
-}
+/// Bulk EPG: the whole guide in ONE request, kept on a file per playlist —
+/// instead of one get_short_epg per visible channel tile.
+EpgStore _guide(CatalogCache cache, String url, [Map<String, String>? query]) => EpgStore(
+      fetch: () => _downloadGuide(url, query: query),
+      cacheFile: cache.guide(url),
+    );
 
 Future<List<int>?> _downloadGuide(String url, {Map<String, String>? query}) async {
   final dio = createPanelDio(receiveTimeout: const Duration(minutes: 3));
@@ -138,8 +120,19 @@ final liveCategoriesProvider = FutureProvider<List<XtreamCategory>>((ref) async 
 final shortEpgProvider = FutureProvider.family<List<EpgProgram>, String>((ref, streamId) async {
   final repo = await ref.watch(liveRepositoryProvider.future);
   if (repo == null) return const [];
-  return repo.getShortEpg(streamId);
+  final programs = await repo.getShortEpg(streamId);
+  if (programs.isNotEmpty && ref.mounted) {
+    // Su una TV accesa per giorni i programmi in memoria finiscono.
+    final renew = Timer(const Duration(hours: 1), ref.invalidateSelf);
+    ref.onDispose(renew.cancel);
+  }
+  return programs;
 }, retry: mai);
+
+/// Scatta ogni minuto: chi lo guarda tiene il programma in onda (e la sua
+/// barra) al passo con l'orologio.
+final minuteProvider = StreamProvider.autoDispose<int>(
+    (ref) => Stream.periodic(const Duration(minutes: 1), (n) => n));
 
 /// All live channels across categories, for in-catalog search.
 final allChannelsProvider = FutureProvider<List<Channel>>((ref) async {
@@ -149,24 +142,10 @@ final allChannelsProvider = FutureProvider<List<Channel>>((ref) async {
 }, retry: mai);
 
 /// Subscription expiry date for the active profile (null if unknown/unlimited).
-final expiryDateProvider = FutureProvider<DateTime?>((ref) async {
-  final session = await ref.watch(xtreamSessionProvider.future);
-  if (session == null) return null;
-  try {
-    return await session.getExpiryDate();
-  } catch (_) {
-    return null;
-  }
-}, retry: mai);
+final expiryDateProvider = FutureProvider<DateTime?>(
+    (ref) async => (await ref.watch(accountInfoProvider.future))?.expiresAt,
+    retry: mai);
 
-/// Set of adult live channel ids, so live Preferiti can drop porn channels.
-final adultLiveIdsProvider = FutureProvider<Set<String>>((ref) async {
-  final cats = await ref.watch(liveCategoriesProvider.future);
-  final adultCats = {for (final c in cats) if (isAdultCategory(c.name)) c.id};
-  if (adultCats.isEmpty) return const {};
-  final all = await ref.watch(allChannelsProvider.future);
-  return {for (final c in all) if (adultCats.contains(c.categoryId)) c.streamId};
-}, retry: mai);
 
 /// Per-category channel counts (categoryId -> count) for the live sidebar.
 /// Derived from [allChannelsProvider] so the full-catalog download happens

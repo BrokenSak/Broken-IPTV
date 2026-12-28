@@ -1,3 +1,5 @@
+import 'json_utils.dart';
+
 class XtreamCategory {
   const XtreamCategory({required this.id, required this.name});
 
@@ -6,6 +8,6 @@ class XtreamCategory {
 
   factory XtreamCategory.fromJson(Map<String, dynamic> json) => XtreamCategory(
         id: json['category_id'].toString(),
-        name: (json['category_name'] as String?)?.trim() ?? 'Senza nome',
+        name: asText(json['category_name']) ?? 'Senza nome',
       );
 }

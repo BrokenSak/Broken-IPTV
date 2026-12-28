@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 // ScrollCacheExtent lives in rendering, not re-exported by material.
 import 'package:flutter/rendering.dart';
@@ -9,6 +8,7 @@ import '../../../data/models/channel.dart';
 import '../../../state/live_providers.dart';
 import '../../../state/search_providers.dart';
 import '../../common/glass_dropdown.dart';
+import '../../common/poster_image.dart';
 import '../../common/tv_focusable.dart';
 
 /// Bottom-left overlay listing live channels so you can zap without leaving the
@@ -154,7 +154,7 @@ class _ChannelListOverlayState extends ConsumerState<ChannelListOverlay> {
                                 label: 'Tutti i canali',
                               ),
                               for (final c in cats)
-                                if (!hidden.contains(c.id))
+                                if (hidden != null && !hidden.contains(c.id))
                                   GlassDropdownEntry<String?>(value: c.id, label: c.name),
                             ],
                           ),
@@ -172,7 +172,9 @@ class _ChannelListOverlayState extends ConsumerState<ChannelListOverlay> {
                     child: channelsAsync.when(
                       data: (all) {
                         final list = _catId == null
-                            ? all.where((c) => !hidden.contains(c.categoryId)).toList()
+                            ? all
+                                .where((c) => hidden != null && !hidden.contains(c.categoryId))
+                                .toList()
                             : all.where((c) => c.categoryId == _catId).toList();
                         if (list.isEmpty) {
                           return const Center(
@@ -225,14 +227,12 @@ class _ChannelListOverlayState extends ConsumerState<ChannelListOverlay> {
                                 leading: SizedBox(
                                   width: 42,
                                   height: 42,
-                                  child: c.logoUrl != null
-                                      ? CachedNetworkImage(
-                                          imageUrl: c.logoUrl!,
-                                          fit: BoxFit.contain,
-                                          errorWidget: (_, _, _) =>
-                                              const Icon(Icons.tv, color: Colors.white54),
-                                        )
-                                      : const Icon(Icons.tv, color: Colors.white54),
+                                  child: PosterImage(
+                                    url: c.logoUrl,
+                                    fit: BoxFit.contain,
+                                    loading: const SizedBox.shrink(),
+                                    fallback: const Icon(Icons.tv, color: Colors.white54),
+                                  ),
                                 ),
                                 title: Text(
                                   c.name,

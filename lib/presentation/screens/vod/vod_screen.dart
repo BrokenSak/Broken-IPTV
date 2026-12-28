@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -123,11 +122,7 @@ class _VodScreenState extends ConsumerState<VodScreen> {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ErrorRetry(
           message: cleanError(error),
-          onRetry: () {
-            ref.invalidate(xtreamSessionProvider);
-            ref.invalidate(vodRepositoryProvider);
-            ref.invalidate(vodCategoriesProvider);
-          },
+          onRetry: () => ref.invalidate(xtreamSessionProvider),
         ),
       ),
     );
@@ -299,7 +294,7 @@ class _VodAll extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allVodProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -328,7 +323,7 @@ class _VodRecent extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allVodProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -340,19 +335,14 @@ class _VodSearchResults extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final all = ref.watch(sortedVodProvider);
-    final hidden = ref.watch(hiddenVodCategoriesProvider);
-    return all.when(
-      data: (items) {
-        final q = query.toLowerCase();
-        final filtered = items.where((m) => !hidden.contains(m.categoryId) && m.name.toLowerCase().contains(q)).toList();
-        if (filtered.isEmpty) return const Center(child: Text('Nessun film trovato.'));
-        return _posterGrid(filtered);
-      },
+    return ref.watch(movieSearchProvider(query)).when(
+      data: (found) => found.isEmpty
+          ? const Center(child: Text('Nessun film trovato.'))
+          : _posterGrid(found),
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allVodProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -382,7 +372,7 @@ class _VodGrid extends ConsumerWidget {
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorRetry(
         message: cleanError(error),
-        onRetry: () => ref.invalidate(allVodProvider),
+        onRetry: () => ref.invalidate(xtreamSessionProvider),
       ),
     );
   }
@@ -410,13 +400,8 @@ class _VodPoster extends ConsumerWidget {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: SizedBox.expand(
-                    child: item.posterUrl != null
-                        ? CachedNetworkImage(
-                            imageUrl: item.posterUrl!,
-                            fit: BoxFit.cover,
-                            errorWidget: (_, _, _) => const _PosterFallback(),
-                          )
-                        : const _PosterFallback(),
+                    child: PosterImage(
+                        url: item.posterUrl, fallback: const _PosterFallback()),
                   ),
                 ),
                 Positioned(top: 0, left: 0, child: WatchedBadge(vodId: item.streamId)),

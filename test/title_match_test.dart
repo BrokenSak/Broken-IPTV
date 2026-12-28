@@ -52,6 +52,43 @@ void main() {
         reason: 'l\'id TMDB del pannello, se c\'è, vale più del nome');
   });
 
+  test('i modi di scrivere le etichette', () {
+    for (final name in [
+      'IT | Dune | 4K', 'IT | Dune', '|IT| Dune (2021)', 'IT|Dune (2021)', 'IT:Dune (2021)',
+      'IT-Dune (2021)', 'IT ✦ Dune (2021)', 'IT● Dune (2021)', '(IT) Dune (2021)',
+      'Dune (2021) (IT)', 'Dune [4K] (2021)', '4K IT - Dune (2021)', 'ITALIA - Dune (2021)',
+      'NETFLIX - Dune (2021)', 'IT - NF - Dune (2021)', 'IT - 4K - Dune (2021)',
+      'IT - Dune - 2021', 'Dune - 2021 - 4K', 'Dune 2021 ITA', 'Dune.2021.1080p.BluRay',
+      'Dune [SUB-ITA] (2021)', 'Dune ᴴᴰ (2021)', 'DUNE 2021 HD', 'DUNE HD', 'DUNE ITA',
+      'Dune ita',
+    ]) {
+      expect(_same(name, 'Dune', year: 2021), isTrue, reason: name);
+    }
+    expect(_same('IT | Dune | 4K', 'It', year: 2017), isFalse);
+    expect(_same('THE CAM GIRL', 'The Girl', year: 2020), isFalse);
+  });
+
+  test('fra più copie vince l\'italiana, e mai quella ripresa in sala', () {
+    String? best(List<String> names, {String? tmdb}) => matchTitles(
+          [for (final n in names) (id: n, name: n, year: null, tmdbId: tmdb)],
+          [(tmdbId: '438631', title: 'Dune', original: null, year: 2021)],
+        ).single;
+    for (final tmdb in [null, '438631']) {
+      expect(best(['FR - Dune (2021)', 'IT - Dune (2021)'], tmdb: tmdb), 'IT - Dune (2021)');
+      expect(best(['EN - Dune (2021)', 'Dune (2021)'], tmdb: tmdb), 'Dune (2021)');
+      expect(best(['Dune (2021) CAM', 'Dune (2021)'], tmdb: tmdb), 'Dune (2021)');
+      expect(best(['Dune (SUB ITA) (2021)', 'Dune (2021)'], tmdb: tmdb), 'Dune (2021)');
+    }
+    expect(best(['Dune (2021)'], tmdb: '999'), isNull, reason: 'il pannello sa che è un altro');
+  });
+
+  test('le copie dello stesso film hanno lo stesso nome nudo', () {
+    expect({'Dune 4K', 'Dune FHD', 'IT - Dune', 'Dune SUB ITA', 'DUNE HD'}.map(bareTitle).toSet(),
+        hasLength(1));
+    expect(bareTitle('Dune (1984)'), isNot(bareTitle('Dune (2021) 4K')));
+    expect(bareTitle('Игра'), isNot(bareTitle('Дюна')));
+  });
+
   test('regge una playlist enorme', () {
     final library = [
       for (var i = 0; i < 60000; i++)

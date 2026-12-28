@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +7,7 @@ import '../../../data/models/series_item.dart';
 import '../../../state/series_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/glass_dropdown.dart';
+import '../../common/poster_image.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
 
@@ -252,21 +252,14 @@ class _EpisodeListOverlayState extends ConsumerState<EpisodeListOverlay> {
                                 child: SizedBox(
                                   width: 64,
                                   height: 40,
-                                  child: image != null
-                                      ? CachedNetworkImage(
-                                          imageUrl: image,
-                                          fit: BoxFit.cover,
-                                          errorWidget: (_, _, _) => const ColoredBox(
-                                            color: AppColors.surface,
-                                            child: Icon(Icons.play_circle_outline,
-                                                color: Colors.white54, size: 20),
-                                          ),
-                                        )
-                                      : const ColoredBox(
-                                          color: AppColors.surface,
-                                          child: Icon(Icons.play_circle_outline,
-                                              color: Colors.white54, size: 20),
-                                        ),
+                                  child: PosterImage(
+                                    url: image,
+                                    fallback: const ColoredBox(
+                                      color: AppColors.surface,
+                                      child: Icon(Icons.play_circle_outline,
+                                          color: Colors.white54, size: 20),
+                                    ),
+                                  ),
                                 ),
                               ),
                               title: Text(

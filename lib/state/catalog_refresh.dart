@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/playback_activity.dart';
 import '../core/under_test.dart';
+import '../data/services/catalog_cache.dart';
 import '../data/services/storage_service.dart';
 import 'live_providers.dart';
+import 'profile_providers.dart';
 import 'series_providers.dart';
 import 'vod_providers.dart';
 
@@ -59,11 +61,23 @@ class _RefreshingNotifier extends Notifier<CatalogRefreshState> {
 /// mentre scorri.
 class CatalogRefresh {
   CatalogRefresh(this._ref) {
-    _scheduleAuto();
+    // Fuori dal costruttore: aggiornare legge provider, e leggerli mentre
+    // questo si sta ancora costruendo è un rientro.
+    //
+    // ⚠️ Mai sotto `flutter test`: una schermata che monta la home farebbe
+    // partire un aggiornamento vero, e `pumpAndSettle` aspetterebbe per
+    // sempre qualcosa che sotto il finto orologio non finisce mai. Il
+    // comportamento è coperto chiamando `refreshNow()` a mano
+    // (catalog_prefetch_test), che è anche più onesto.
+    if (!underFlutterTest) Future.microtask(() => _ifDue(daCapo: false));
+    // Si guarda la data ogni ora invece di contare 24 ore: una TV che dorme
+    // ferma i timer, e chi alla scadenza sta guardando un film aspetterebbe un
+    // altro giorno intero.
+    _timer = Timer.periodic(const Duration(hours: 1), (_) => _ifDue(daCapo: true));
   }
 
   final Ref _ref;
-  Timer? _timer;
+  late final Timer _timer;
 
   /// Qualcuno ha detto basta: l'utente col tasto del riquadro, o il guardiano
   /// qui sotto. I passi rimasti non partono.
@@ -92,36 +106,17 @@ class CatalogRefresh {
   /// si annulla da qui), ma dopo di lui non parte più niente.
   void interrompi() => _interrotto = true;
 
-  void _scheduleAuto() {
-    final lastMs = StorageService.prefsBox.get(_lastKey) as int?;
-    final last = lastMs != null ? DateTime.fromMillisecondsSinceEpoch(lastMs) : null;
-    if (last == null || DateTime.now().difference(last) >= _interval) {
-      // ⚠️ Qui prima c'era solo `_markRefreshed()`: il commento diceva
-      // "refresh on startup if more than 24h have passed" ma l'unica cosa che
-      // succedeva era che la data veniva spostata avanti. I dati si
-      // rinfrescavano lo stesso, ma solo perché la cache scadeva da sé alla
-      // prima apertura di ogni sezione.
-      // Fuori dal costruttore: `refreshNow` legge provider, e leggerli mentre
-      // questo provider si sta ancora costruendo è un rientro.
-      //
-      // ⚠️ Mai sotto `flutter test`: una schermata che monta la home farebbe
-      // partire un aggiornamento vero, e `pumpAndSettle` aspetterebbe per
-      // sempre qualcosa che sotto il finto orologio non finisce mai. Il
-      // comportamento è coperto chiamando `refreshNow()` a mano
-      // (catalog_prefetch_test), che è anche più onesto.
-      if (!underFlutterTest) {
-        Future.microtask(() {
-          if (!_buttatoVia) refreshNow(inSottofondo: true);
-        });
-      }
-    }
-    // Then keep refreshing on a 24h cadence while the app runs.
-    _timer?.cancel();
-    _timer = Timer.periodic(_interval, (_) => refreshNow(inSottofondo: true));
+  void _ifDue({required bool daCapo}) {
+    if (_buttatoVia) return;
+    final last = StorageService.prefsBox.get(_lastKey) as int? ?? 0;
+    // `abs`: segnata con l'orologio avanti, la data non deve bloccarlo per anni.
+    final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(last)).abs();
+    if (age >= _interval) _aggiorna(inSottofondo: true, daCapo: daCapo);
   }
 
-  void _markRefreshed() {
-    StorageService.prefsBox.put(_lastKey, DateTime.now().millisecondsSinceEpoch);
+  CatalogCache? get _cache {
+    final id = _ref.read(selectedProfileIdProvider);
+    return id == null ? null : CatalogCache.of(id);
   }
 
   /// Rifa i cataloghi dal pannello. Torna null se è andata, oppure il motivo.
@@ -137,7 +132,16 @@ class CatalogRefresh {
   /// chiamato *e* chi aveva aperto il riquadro bloccante non arrivava mai a
   /// chiuderlo. Risultato: schermata di aggiornamento per sempre, senza
   /// Indietro e senza pulsanti (segnalato dall'utente per conto di sua madre).
-  Future<String?> refreshNow({bool inSottofondo = false}) async {
+  Future<String?> refreshNow({bool inSottofondo = false}) =>
+      _aggiorna(inSottofondo: inSottofondo, daCapo: true);
+
+  /// Senza [daCapo] si riempie solo quello che manca. È il caso dell'avvio: le
+  /// copie hanno più di un giorno e la Home sta già richiedendo tutto; rifare la
+  /// sessione da capo vorrebbe dire chiedere ogni lista due volte.
+  Future<String?> _aggiorna({required bool inSottofondo, required bool daCapo}) async {
+    // ⚠️ Prima di toccare qualunque cosa: con un video aperto nemmeno la
+    // sessione va rifatta, è quella che gli dà gli indirizzi.
+    if (inSottofondo && PlaybackActivity.active) return null;
     _interrotto = false;
     // Il guardiano: se il pannello risponde a rilento a ogni passo, si smette
     // da soli invece di tenere la TV ferma per sette minuti.
@@ -154,20 +158,18 @@ class CatalogRefresh {
       final avanzamento = _ref.read(catalogRefreshingProvider.notifier);
       daChiudere = avanzamento;
       avanzamento.avvia(6);
-      // Drop the profile's cached catalogs first: a manual/24h refresh must hit
-      // the panel for real, not be answered by the disk cache.
-      try {
-        final source = await _ref.read(xtreamSessionProvider.future);
-        await source?.clearCatalogCache();
-      } catch (_) {}
-      _ref.invalidate(xtreamSessionProvider);
-      _ref.invalidate(liveRepositoryProvider);
-      _ref.invalidate(vodRepositoryProvider);
-      _ref.invalidate(seriesRepositoryProvider);
-      _ref.invalidate(liveCategoriesProvider);
-      _ref.invalidate(vodCategoriesProvider);
-      _ref.invalidate(seriesCategoriesProvider);
-      _markRefreshed();
+      if (daCapo) {
+        // A manual/24h refresh must hit the panel for real, not be answered by
+        // the disk cache.
+        await _cache?.expire();
+        _ref.invalidate(xtreamSessionProvider);
+        _ref.invalidate(liveRepositoryProvider);
+        _ref.invalidate(vodRepositoryProvider);
+        _ref.invalidate(seriesRepositoryProvider);
+        _ref.invalidate(liveCategoriesProvider);
+        _ref.invalidate(vodCategoriesProvider);
+        _ref.invalidate(seriesCategoriesProvider);
+      }
 
       String? error;
       try {
@@ -176,6 +178,9 @@ class CatalogRefresh {
         // si scopre qui, non alla fine.
         avanzamento.passo(1, 'le categorie TV');
         await _ref.read(liveCategoriesProvider.future);
+        if (await _restaLaVecchia()) {
+          error = 'Il pannello non risponde: resta la lista di prima.';
+        }
       } on NoActivePlaylistException {
         // No playlist selected yet — nothing to refresh, not a failure to report.
       } catch (e) {
@@ -183,6 +188,7 @@ class CatalogRefresh {
       }
 
       if (error == null) {
+        StorageService.prefsBox.put(_lastKey, DateTime.now().millisecondsSinceEpoch);
         if (inSottofondo) {
           // L'automatica non fa aspettare nessuno.
           final notifier = avanzamento;
@@ -191,6 +197,9 @@ class CatalogRefresh {
           return null;
         }
         await _scaricaTutteLeListe(avanzamento: avanzamento);
+        if (await _restaLaVecchia()) {
+          error = 'Alcuni elenchi non sono arrivati: restano quelli di prima.';
+        }
       }
       return error;
     } catch (e) {
@@ -209,6 +218,9 @@ class CatalogRefresh {
       }
     }
   }
+
+  Future<bool> _restaLaVecchia() async =>
+      (await _ref.read(xtreamSessionProvider.future))?.servedOldCopy ?? false;
 
   /// Scarica canali, film e serie, uno dopo l'altro.
   ///
@@ -240,11 +252,12 @@ class CatalogRefresh {
     await passo('i film', () => _ref.read(allVodProvider.future));
     await passo('le categorie delle serie', () => _ref.read(seriesCategoriesProvider.future));
     await passo('le serie', () => _ref.read(allSeriesProvider.future));
+    if (!_buttatoVia) await _cache?.prune();
   }
 
   void dispose() {
     _buttatoVia = true;
-    _timer?.cancel();
+    _timer.cancel();
   }
 }
 

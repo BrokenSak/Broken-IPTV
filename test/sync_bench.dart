@@ -98,7 +98,7 @@ class Dispositivo {
     if (!_pronto) {
       final dir = Directory.systemTemp.createTempSync('broken_iptv_sync_bench');
       Hive.init(dir.path);
-      StorageService.catalogCacheBox = await Hive.openLazyBox<Map>('catalog_cache');
+      StorageService.catalogs = Directory('${dir.path}/catalogs');
       _pronto = true;
     }
     final d = Dispositivo._(nome, server);

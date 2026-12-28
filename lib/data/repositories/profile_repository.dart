@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 import '../models/xtream_profile.dart';
+import '../services/catalog_cache.dart';
 import '../services/playlist_scope.dart';
 import '../services/secure_credentials_service.dart';
 import '../services/storage_service.dart';
@@ -41,6 +42,8 @@ class ProfileRepository {
     }
     await StorageService.profilesBox.delete(id);
     await _credentials.deletePassword(id);
+    // Una lista M3U ha dentro utente e password a ogni riga.
+    await CatalogCache.of(id).clear();
   }
 
   static int _stamp(String id, String? key) => SyncTombstones.stamp(
