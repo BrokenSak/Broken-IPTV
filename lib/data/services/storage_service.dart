@@ -133,7 +133,12 @@ class StorageService {
     final portable = Portable.dataPath;
     if (portable != null) return portable;
     final target = _ours(await getApplicationSupportDirectory());
-    await moveBoxes(from: _ours(await getApplicationDocumentsDirectory()), to: target);
+    try {
+      await moveBoxes(from: _ours(await getApplicationDocumentsDirectory()), to: target);
+    } on MissingPlatformDirectoryException {
+      // Documenti non c'è (o non risponde): allora non c'è niente da spostare.
+      await Directory(target).create(recursive: true);
+    }
     return target;
   }
 

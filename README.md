@@ -18,7 +18,8 @@ Pannelli Xtream Codes e playlist M3U + XMLTV, con EPG, VOD e serie.
 > [!IMPORTANT]
 > Broken IPTV è un **player generico**: non include né distribuisce contenuti, canali o playlist.
 > Le credenziali del proprio abbonamento si inseriscono all'avvio e restano sul dispositivo. Se si attiva la
-> [sincronizzazione](#-sincronizzazione), preferiti e cronologia partono già cifrati: il server non può leggerli.
+> [sincronizzazione](#-sincronizzazione), passano ai propri altri dispositivi insieme a preferiti e cronologia:
+> partono già cifrate, il server non può leggerle.
 
 ## Download
 
@@ -58,14 +59,17 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 - **Più playlist**, ciascuna con i suoi preferiti e la sua cronologia
 
 ### 🔄 Sincronizzazione
-- **Preferiti** e **Continua a guardare** uguali su telefono, TV e PC, senza account e senza limite di dispositivi
-- Si attiva da **Impostazioni → Sincronizzazione**: il primo dispositivo crea un codice, sugli altri lo si inserisce
+- **Playlist** (password compresa), **preferiti**, **Continua a guardare** e **impostazioni** uguali su telefono, TV
+  e PC, senza account e senza limite di dispositivi
+- Si attiva da **Impostazioni → Sincronizzazione**: il primo dispositivo crea un codice, sugli altri lo si inserisce,
+  e un dispositivo nuovo è pronto senza riscrivere la playlist
 - Dati cifrati sul dispositivo (AES-GCM) con una chiave ricavata dal codice, che non viene mai inviato
+- ⚠️ Il codice vale come una password: chi lo ha, ha anche la playlist
 - Backend su Cloudflare Workers, in [`sync_worker/`](sync_worker/)
 
 ### ⚙️ Player
 - Motore `media_kit` (libmpv): scelta della lingua di audio e sottotitoli, rapporto d'aspetto, velocità e salti configurabili
-- Auto-riconnessione e fallback automatico `.ts`/`.m3u8`
+- Riconnessione automatica, anche quando il server si blocca, e passaggio automatico da `.ts` a `.m3u8`
 - Pannello account (scadenza, connessioni, server) e speed test integrato
 
 ## Stack

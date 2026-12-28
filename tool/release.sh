@@ -49,19 +49,30 @@ export PATH="/c/src/flutter/bin:$SDK/platform-tools:$PATH"
 
 VERSION_URL="https://raw.githubusercontent.com/BrokenSak/Broken-IPTV/main/version.json"
 
+# Da cosa nasce il programma: se cambia dopo la beta, la beta va rifatta.
+SORGENTI=(lib assets android windows installer pubspec.yaml pubspec.lock)
+
+fermati() { echo "$*" >&2; exit 1; }
+
 # Un campo del JSON in ingresso.
 campo() { node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8"))[process.argv[1]])' "$1"; }
 
-# La versione portatile: la build Windows appena fatta, più il file che la fa
-# diventare portatile e i file di Visual C++, che su un PC altrui possono mancare.
+# La build Windows, con accanto i file di Visual C++: su un PC altrui possono
+# mancare, e l'app non si aprirebbe.
+compila_windows() {
+  local crt
+  crt="$(ls -d "/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Redist/MSVC/"*/x64/Microsoft.VC*.CRT | tail -1)"
+  flutter build windows --release "$@"
+  cp "$crt"/msvcp140*.dll "$crt"/vcruntime140*.dll build/windows/x64/runner/Release/
+}
+
+# La versione portatile: la stessa build, più il file che la fa diventare tale.
 #   portatile <cartella dentro lo zip> <zip>
 portatile() {
-  local base="build/portatile" crt
-  crt="$(ls -d "/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Redist/MSVC/"*/x64/Microsoft.VC*.CRT | tail -1)"
+  local base="build/portatile"
   rm -rf "$base"
   mkdir -p "$base/$1"
   cp -r build/windows/x64/runner/Release/. "$base/$1/"
-  cp "$crt"/msvcp140*.dll "$crt"/vcruntime140*.dll "$base/$1/"
   cp installer/portatile.txt "$base/$1/portatile.txt"
   rm -f "$2"
   # Il tar di Windows, che sa scrivere gli zip: quello di Git Bash no.
@@ -83,7 +94,16 @@ msg() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 versione_apk() { "$AAPT" dump badging "$1" 2>/dev/null | head -1; }
 
+# ⚠️ Con un'altra firma Android rifiuta l'aggiornamento su tutti i dispositivi.
+firma_giusta() {
+  "$JAVA_HOME/bin/java" -jar "$SDK/build-tools/35.0.0/lib/apksigner.jar" verify --print-certs "$1" \
+    | grep -q 'CN=Broken IPTV' || fermati "$1 non ha la firma di Broken IPTV."
+}
+
 comando_beta() {
+  [ -z "$(git status --porcelain)" ] || fermati "Ci sono modifiche fuori dai commit: la beta deve dire da dove nasce."
+  [ -f android/key.properties ] || fermati "Manca android/key.properties: l'APK uscirebbe con la firma sbagliata."
+
   msg "1/6  Controlli (analyze + test): niente build su codice rotto."
   rm -rf build/unit_test_assets 2>/dev/null || true
   # Insieme: non dipendono l'uno dall'altro.
@@ -92,7 +112,7 @@ comando_beta() {
   local esito=0
   wait "$analisi" || esito=1
   wait "$prove" || esito=1
-  [ "$esito" = 0 ] || { echo "Controlli falliti: non compilo." >&2; exit 1; }
+  [ "$esito" = 0 ] || fermati "Controlli falliti: non compilo."
 
   # Si costruiscono DUE app, non una:
   #   prova   = quella che installi tu, pacchetto e dati suoi, si affianca
@@ -108,11 +128,11 @@ comando_beta() {
 
   msg "4/6  Windows: copia di prova e gemella stabile"
   powershell -Command "Get-Process | Where-Object {\$_.Name -match 'broken_iptv|BrokenIPTV'} | Stop-Process -Force -ErrorAction SilentlyContinue" 2>/dev/null || true
-  flutter build windows --release --dart-define=BETA=true
+  compila_windows --dart-define=BETA=true
   installer installer/broken_iptv_prova.iss
   mkdir -p "app pronte"
   portatile "Broken IPTV Prova" "app pronte/BrokenIPTVProvaPortatile.zip"
-  flutter build windows --release
+  compila_windows
   installer installer/broken_iptv.iss
   portatile "Broken IPTV" "app pronte/BrokenIPTVPortatile.zip"
 
@@ -124,9 +144,17 @@ comando_beta() {
   cp "$EXE_LOCALE" "app pronte/BrokenIPTV.exe"
   versione_apk "app pronte/BrokenIPTVProva.apk"
   versione_apk "app pronte/BrokenIPTV.apk"
+  firma_giusta "app pronte/BrokenIPTVProva.apk"
+  firma_giusta "app pronte/BrokenIPTV.apk"
+  # Da quale commit, e quali file: `promuovi` controlla che siano ancora questi.
+  (
+    cd "app pronte"
+    git rev-parse HEAD
+    sha256sum BrokenIPTV.apk BrokenIPTV.exe BrokenIPTVPortatile.zip
+  ) > "app pronte/origine.txt"
 
   msg "6/6  Carico sulla PRE-RELEASE (nessuno la riceve automaticamente)"
-  gh release upload "$REPO_TAG_BETA"     "app pronte/BrokenIPTVProva.apk" "app pronte/BrokenIPTVProva.exe"     "app pronte/BrokenIPTV.apk" "app pronte/BrokenIPTV.exe"     "app pronte/BrokenIPTVProvaPortatile.zip" "app pronte/BrokenIPTVPortatile.zip" --clobber
+  gh release upload "$REPO_TAG_BETA"     "app pronte/BrokenIPTVProva.apk" "app pronte/BrokenIPTVProva.exe"     "app pronte/BrokenIPTV.apk" "app pronte/BrokenIPTV.exe"     "app pronte/BrokenIPTVProvaPortatile.zip" "app pronte/BrokenIPTVPortatile.zip" "app pronte/origine.txt" --clobber
   if [ $# -gt 0 ]; then
     gh release edit "$REPO_TAG_BETA" --notes "$1"
   fi
@@ -146,11 +174,14 @@ FINE
 }
 
 comando_promuovi() {
-  if [ $# -lt 1 ]; then
-    echo "Servono le note per gli utenti: tool/release.sh promuovi \"testo\"" >&2
-    exit 1
-  fi
+  [ $# -ge 1 ] || fermati "Servono le note per gli utenti: tool/release.sh promuovi \"testo\""
   local note="$1"
+  # version.json lo leggono da main: scritto altrove non lo vedrebbe nessuno.
+  # Può essere già cambiato, se un giro precedente si è fermato a metà.
+  [ "$(git branch --show-current)" = main ] || fermati "Si promuove dal ramo main."
+  [ -z "$(git status --porcelain -- . ':!version.json')" ] || fermati "Ci sono modifiche fuori dai commit."
+  git fetch -q origin main
+  git merge-base --is-ancestor origin/main HEAD || fermati "Su GitHub main è più avanti: prima un git pull."
   local tmp
   tmp="$(mktemp -d)"
   # Il valore va messo adesso: all'uscita la variabile locale non c'è più.
@@ -163,23 +194,25 @@ comando_promuovi() {
   msg "1/4  Scarico dalla beta la gemella stabile (non ricostruisco)"
   gh release download "$REPO_TAG_BETA" --dir "$tmp" \
     --pattern 'BrokenIPTV.apk' --pattern 'BrokenIPTV.exe' \
-    --pattern 'BrokenIPTVPortatile.zip' --clobber
-  # gh non si lamenta se un file manca: la portatile vecchia resterebbe online.
-  [ -f "$tmp/BrokenIPTVPortatile.zip" ] || { echo "Nella beta manca la portatile." >&2; exit 1; }
+    --pattern 'BrokenIPTVPortatile.zip' --pattern origine.txt --clobber
+  [ -f "$tmp/origine.txt" ] || fermati "La beta non dice da dove nasce: rifalla."
+  # Tutti e tre, e gli stessi: gh non si lamenta se un file manca.
+  (cd "$tmp" && tail -n +2 origine.txt | sha256sum --check --quiet) \
+    || fermati "I file della beta non sono quelli compilati insieme: rifalla."
+  git diff --quiet "$(head -1 "$tmp/origine.txt")" HEAD -- "${SORGENTI[@]}" \
+    || fermati "Il programma è cambiato dopo la beta: rifalla."
 
   local badging build versione
   badging="$(versione_apk "$tmp/BrokenIPTV.apk")"
   build="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<<"$badging")"
   versione="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$badging")"
-  [ -n "$build" ] && [ -n "$versione" ] || { echo "APK illeggibile: $badging" >&2; exit 1; }
+  [ -n "$build" ] && [ -n "$versione" ] || fermati "APK illeggibile: $badging"
   echo "  in promozione: $versione (build $build)"
 
   local build_online
   build_online="$(curl -fsS "$VERSION_URL" | campo build)"
-  if [ "$build" -le "$build_online" ]; then
-    echo "Il build online e' gia' $build_online: questa beta non e' piu' recente." >&2
-    exit 1
-  fi
+  [ "$build" -gt "$build_online" ] \
+    || fermati "Il build online e' gia' $build_online: questa beta non e' piu' recente."
 
   msg "2/4  Asset sulla release stabile (PRIMA di version.json)"
   gh release upload "$REPO_TAG_STABILE" \
@@ -199,11 +232,10 @@ fs.writeFileSync('version.json', JSON.stringify(d, null, 2) + '\n');
 JS
 
   msg "4/4  Commit e push"
-  git add version.json
-  git commit -m "chore(release): $versione+$build in stabile
+  git diff --quiet HEAD -- version.json || git commit -m "chore(release): $versione+$build in stabile
 
-Promossa dalla beta senza ricostruire: il binario e' lo stesso provato."
-  git push
+Promossa dalla beta senza ricostruire: il binario e' lo stesso provato." -- version.json
+  git push origin main
 
   echo
   echo "Pubblicata. Gli altri dispositivi la vedranno al prossimo avvio."

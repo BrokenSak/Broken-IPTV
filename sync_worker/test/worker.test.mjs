@@ -54,11 +54,13 @@ test('un codice nuovo funziona da solo, senza che nessuno lo abiliti', async () 
   const got = await call('GET', `/v2/blob/${ID}`);
   assert.deepEqual(await got.json(), { v: 2, data: 'QUJD' });
   assert.equal(got.headers.get('etag'), '"1"');
+  assert.equal(got.headers.get('cache-control'), 'no-store');
 });
 
 test('chi scrive su una versione vecchia viene fermato e non cancella niente', async () => {
   await put('QUJD', NEW);
-  assert.equal((await put('REVG', { 'if-match': '"1"' })).status, 200);
+  // Cloudflare, comprimendo, trasforma l'ETag in uno «debole»: vale lo stesso.
+  assert.equal((await put('REVG', { 'if-match': 'W/"1"' })).status, 200);
   assert.equal((await put('R0hJ', { 'if-match': '"1"' })).status, 412);
   const got = await call('GET', `/v2/blob/${ID}`);
   assert.equal((await got.json()).data, 'REVG');
@@ -78,6 +80,17 @@ test('chi ha già quella versione non la riscarica', async () => {
 test('due primi dispositivi insieme: ne passa uno solo', async () => {
   const results = await Promise.all([put('QUJD', NEW), put('REVG', NEW)]);
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 412]);
+});
+
+test('oltre il tetto non si creano codici, ma chi c\'è continua', async () => {
+  const fill = env.DB.db.prepare('INSERT INTO sync_blobs VALUES (?, ?, 1, ?)');
+  for (let i = 0; i < 399; i++) fill.run(String(i).padStart(64, '0'), 'QUJD', 1);
+  assert.equal((await put('QUJD', NEW)).status, 200);
+  const other = (method, headers) =>
+    call(method, `/v2/blob/${'b'.repeat(64)}`, { body: '{"v":2,"data":"QUJD"}', headers });
+  assert.equal((await other('PUT', NEW)).status, 507);
+  assert.equal((await put('REVG', NEW)).status, 412);
+  assert.equal((await put('REVG', { 'if-match': '"1"' })).status, 200);
 });
 
 test('senza condizione non si scrive', async () => {
@@ -119,20 +132,34 @@ test('il pannello non esiste più', async () => {
   }
 });
 
-test('il freno risponde 429', async () => {
-  env.LIMITER = { limit: async () => ({ success: false }) };
-  assert.equal((await call('GET', `/v2/blob/${ID}`)).status, 429);
+test('il freno risponde 429 e conta per casa, non per dispositivo', async () => {
+  const keys = [];
+  env.LIMITER = {
+    limit: async ({ key }) => {
+      keys.push(key);
+      return { success: false };
+    },
+  };
+  for (const ip of ['1.2.3.4', '2001:db8:1:2:aaaa:bbbb:cccc:1', '2001:db8:1:2::9', '2001:db8::7']) {
+    const headers = { 'cf-connecting-ip': ip };
+    assert.equal((await call('GET', `/v2/blob/${ID}`, { headers })).status, 429);
+  }
+  assert.deepEqual(keys, ['1.2.3.4', '2001:db8:1:2', '2001:db8:1:2', '2001:db8:0:0']);
   assert.equal((await call('GET', '/health')).status, 200);
 });
 
 test('la pulizia toglie solo i blob abbandonati', async () => {
-  await put('QUJD', NEW);
-  await env.DB.prepare('INSERT INTO sync_blobs VALUES (?, ?, 1, ?)').bind('b'.repeat(64), 'QUJD', 1).run();
+  const daysAgo = (n) => Date.now() - n * 24 * 60 * 60 * 1000;
+  const status = async (c) => (await call('GET', `/v2/blob/${c.repeat(64)}`)).status;
+  for (const [c, days] of [['a', 0], ['b', 364], ['c', 366]]) {
+    await env.DB.prepare('INSERT INTO sync_blobs VALUES (?, ?, 1, ?)')
+      .bind(c.repeat(64), 'QUJD', daysAgo(days))
+      .run();
+  }
   await worker.scheduled({ scheduledTime: Date.UTC(2026, 0, 1, 5) }, env);
-  assert.equal((await call('GET', `/v2/blob/${'b'.repeat(64)}`)).status, 200);
+  assert.equal(await status('c'), 200);
   await worker.scheduled({ scheduledTime: Date.UTC(2026, 0, 1, 4) }, env);
-  assert.equal((await call('GET', `/v2/blob/${ID}`)).status, 200);
-  assert.equal((await call('GET', `/v2/blob/${'b'.repeat(64)}`)).status, 404);
+  assert.deepEqual([await status('a'), await status('b'), await status('c')], [200, 200, 404]);
 });
 
 function fakeTmdb({ down = false } = {}) {

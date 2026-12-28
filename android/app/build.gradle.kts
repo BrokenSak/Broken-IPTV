@@ -87,6 +87,14 @@ android {
     }
 }
 
+// I processori x86_64 li hanno solo gli emulatori: nell'APK che va a tutti
+// sarebbero una trentina di MB di motore video che nessuno usa.
+androidComponents {
+    onVariants(selector().withBuildType("release")) {
+        it.packaging.jniLibs.excludes.add("lib/x86_64/**")
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

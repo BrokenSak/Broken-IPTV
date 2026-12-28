@@ -98,8 +98,9 @@ Finché convivono, un dispositivo vecchio e uno nuovo **non si vedono** fra loro
 - La fusione avviene **nell'app**: vince la modifica più recente e le rimozioni
   viaggiano come tombstone. Se due dispositivi scrivono insieme, il secondo
   riceve `412`, rilegge, rifonde e riprova.
-- Il servizio è aperto a chi ha l'app: lo proteggono il limite di 60 richieste
-  al minuto per indirizzo IP e quello di 1 MB per blob.
+- Il servizio è aperto a chi ha l'app: lo proteggono un freno di circa 60
+  richieste al minuto per rete, il limite di 1 MB per blob e un tetto di 400
+  blob (che anche pieni stanno nei 500 MB del piano gratuito).
 - I blob non scritti da un anno vengono cancellati. Chi usa ancora l'app li
   ricarica da solo al primo avvio.
 

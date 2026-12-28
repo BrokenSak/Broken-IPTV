@@ -38,6 +38,9 @@ const MAX_BYTES = 1024 * 1024;
  */
 const KEEP_MS = 365 * 24 * 60 * 60 * 1000;
 
+/** Quanti codici al massimo: anche tutti pieni, stanno nei 500 MB gratuiti. */
+const MAX_BLOBS = 400;
+
 const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), {
     status,
@@ -76,6 +79,17 @@ function parseJson(raw) {
   }
 }
 
+/**
+ * Chi sta chiedendo, per il freno. Con IPv6 una casa ha miliardi di indirizzi:
+ * conta la sua rete, i primi quattro gruppi.
+ */
+function caller(ip) {
+  if (!ip?.includes(':')) return ip ?? 'sconosciuto';
+  const [left, right] = ip.split('::').map((half) => half.split(':').filter(Boolean));
+  const zeros = right ? Array(Math.max(0, 8 - left.length - right.length)).fill('0') : [];
+  return [...left, ...zeros, ...(right ?? [])].slice(0, 4).join(':');
+}
+
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
@@ -86,10 +100,10 @@ export default {
     const discover = pathname === '/v1/discover';
     if (!v2 && !v1 && !discover) return json({ error: 'not_found' }, 404);
 
-    // Il servizio è aperto: il freno per indirizzo è ciò che impedisce a uno
-    // solo di consumare il piano gratuito di tutti.
+    // Il servizio è aperto. Il freno rallenta chi esagera, ma è approssimato
+    // (ogni sede di Cloudflare conta per sé); lo spazio lo protegge [MAX_BLOBS].
     if (env.LIMITER) {
-      const key = request.headers.get('cf-connecting-ip') ?? 'sconosciuto';
+      const key = caller(request.headers.get('cf-connecting-ip'));
       const { success } = await env.LIMITER.limit({ key });
       if (!success) return json({ error: 'too_many_requests' }, 429, { 'retry-after': '60' });
     }
@@ -151,13 +165,16 @@ async function blob(request, env, id) {
     const now = Date.now();
     if (request.headers.get('if-none-match')?.trim() === '*') {
       const done = await env.DB.prepare(
-        `INSERT INTO sync_blobs (id, data, version, updated_at) VALUES (?, ?, 1, ?)
+        `INSERT INTO sync_blobs (id, data, version, updated_at)
+         SELECT ?, ?, 1, ?
+          WHERE (SELECT COUNT(*) FROM (SELECT 1 FROM sync_blobs LIMIT ${MAX_BLOBS})) < ${MAX_BLOBS}
          ON CONFLICT(id) DO NOTHING`,
       )
         .bind(id, body.data, now)
         .run();
-      if (!done.meta.changes) return json({ error: 'conflict' }, 412);
-      return json({ ok: true }, 200, { etag: etag(1) });
+      if (done.meta.changes) return json({ ok: true }, 200, { etag: etag(1) });
+      const taken = await env.DB.prepare('SELECT 1 FROM sync_blobs WHERE id = ?').bind(id).first();
+      return taken ? json({ error: 'conflict' }, 412) : json({ error: 'full' }, 507);
     }
 
     const version = parseVersion(request.headers.get('if-match'));

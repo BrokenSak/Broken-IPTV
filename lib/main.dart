@@ -18,10 +18,14 @@ void main() async {
   try {
     await Portable.init();
   } on FileSystemException {
-    runApp(const _FolderNotWritable());
+    runApp(const _Notice(
+      'In questa cartella non si può scrivere.\n\n'
+      'Sposta la cartella di Broken IPTV sul desktop o su una chiavetta '
+      'non protetta e riaprila.',
+    ));
     return;
   }
-  await StorageService.init();
+  if (!await _openStorage()) return;
 
   // Ask the OS once whether this is a TV, and cache it: the focus policy needs
   // the answer synchronously while building, and it decides whether the device
@@ -64,25 +68,54 @@ void main() async {
   ));
 }
 
-/// La versione portatile non può scrivere accanto a sé (CD, chiavetta protetta,
-/// cartella di sistema).
-class _FolderNotWritable extends StatelessWidget {
-  const _FolderNotWritable();
+/// Apre i dati dell'app; se non ci riesce lo dice, e torna falso.
+///
+/// ⚠️ Su Windows chi li tiene è un'altra copia: aperta, o che si sta chiudendo
+/// (prima finisce di sincronizzare). Riaprendo subito l'app non compariva
+/// nessuna finestra, e il programma restava acceso di nascosto.
+Future<bool> _openStorage() async {
+  for (var attempt = 0;; attempt++) {
+    try {
+      await StorageService.init();
+      return true;
+    } on FileSystemException {
+      if (!Platform.isWindows) {
+        runApp(const _Notice(
+          'Non riesco ad aprire i dati dell\'app.\n\n'
+          'Forse la memoria è piena: libera un po\' di spazio e riaprila.',
+        ));
+        return false;
+      }
+      if (attempt == 0) runApp(const _Notice('Un momento…'));
+      if (attempt == 25) {
+        runApp(const _Notice(
+          'Broken IPTV è già aperta in un\'altra finestra.\n\nChiudi pure questa.',
+        ));
+        return false;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+  }
+}
+
+/// L'app non può partire: perché, e cosa fare.
+class _Notice extends StatelessWidget {
+  const _Notice(this.text);
+
+  final String text;
 
   @override
-  Widget build(BuildContext context) => const MaterialApp(
+  Widget build(BuildContext context) => MaterialApp(
         debugShowCheckedModeBanner: false,
         home: Scaffold(
           backgroundColor: Colors.black,
           body: Center(
             child: Padding(
-              padding: EdgeInsets.all(32),
+              padding: const EdgeInsets.all(32),
               child: Text(
-                'In questa cartella non si può scrivere.\n\n'
-                'Sposta la cartella di Broken IPTV sul desktop o su una chiavetta '
-                'non protetta e riaprila.',
+                text,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white, fontSize: 18),
+                style: const TextStyle(color: Colors.white, fontSize: 18),
               ),
             ),
           ),
