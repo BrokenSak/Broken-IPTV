@@ -24,6 +24,7 @@ class TvTextFormField extends StatefulWidget {
     this.textInputAction,
     this.validator,
     this.onChanged,
+    this.onSubmitted,
     this.autofocus = false,
     this.autofocusNavigation = false,
     this.style,
@@ -37,6 +38,9 @@ class TvTextFormField extends StatefulWidget {
   final TextInputAction? textInputAction;
   final FormFieldValidator<String>? validator;
   final ValueChanged<String>? onChanged;
+
+  /// Il tasto «Fine» della tastiera, per i moduli di un campo solo.
+  final VoidCallback? onSubmitted;
 
   /// In TV mode this focuses the inner field (keyboard open, editing) right
   /// away — used by the search screens where typing is the whole point.
@@ -110,9 +114,16 @@ class _TvTextFormFieldState extends State<TvTextFormField> {
 
   /// While editing (IME closed — an open IME consumes the D-pad itself),
   /// Up/Down/Escape leave the field and hand the focus back to navigation.
+  ///
+  /// ⚠️ OK riapre la tastiera: Indietro la chiude ma lascia il campo in
+  /// scrittura, e da lì OK non faceva niente.
   KeyEventResult _handleFieldKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.gameButtonA) {
+      node.context?.findAncestorStateOfType<EditableTextState>()?.requestKeyboard();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.arrowUp ||
         key == LogicalKeyboardKey.arrowDown ||
         key == LogicalKeyboardKey.escape) {
@@ -133,6 +144,7 @@ class _TvTextFormFieldState extends State<TvTextFormField> {
         textInputAction: widget.textInputAction,
         validator: widget.validator,
         onChanged: widget.onChanged,
+        onFieldSubmitted: (_) => widget.onSubmitted?.call(),
         autofocus: widget.autofocus,
         style: widget.style,
         inputFormatters: widget.inputFormatters,
@@ -162,7 +174,8 @@ class _TvTextFormFieldState extends State<TvTextFormField> {
               borderRadius: BorderRadius.circular(14),
               borderSide: const BorderSide(color: AppColors.focusRing, width: 2.5),
             );
-            decoration = decoration.copyWith(enabledBorder: ring, border: ring);
+            decoration =
+                decoration.copyWith(enabledBorder: ring, border: ring, errorBorder: ring);
           }
 
           return TextFormField(
@@ -179,6 +192,7 @@ class _TvTextFormFieldState extends State<TvTextFormField> {
             // Done/Next on the TV keyboard: close the IME and resume navigation
             // on this field (Down then moves on).
             onEditingComplete: () => _wrapperNode.requestFocus(),
+            onFieldSubmitted: (_) => widget.onSubmitted?.call(),
           );
         },
       ),

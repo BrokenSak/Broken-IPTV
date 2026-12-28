@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../data/services/dio_error_utils.dart';
 import '../data/services/update_service.dart';
 
 final updateServiceProvider = Provider<UpdateService>((ref) => UpdateService());
@@ -22,8 +23,24 @@ final updateCheckProvider = FutureProvider<UpdateInfo?>((ref) async {
 
   final info = await PackageInfo.fromPlatform();
   final build = int.tryParse(info.buildNumber) ?? 0;
-  return ref.read(updateServiceProvider).check(build);
+  final update = await ref.read(updateServiceProvider).check(build);
+  // Installato (o ritirato): quello scaricato sono decine di MB che non servono.
+  if (update == null) {
+    try {
+      final file = await _updateFile();
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // Lo sta ancora usando l'installatore: sarà per il prossimo avvio.
+    }
+  }
+  return update;
 });
+
+Future<File> _updateFile() async {
+  final dir = await getTemporaryDirectory();
+  final ext = Platform.isWindows ? 'exe' : 'apk';
+  return File('${dir.path}${Platform.pathSeparator}BrokenIPTV-update.$ext');
+}
 
 class UpdateDownloadState {
   const UpdateDownloadState({this.downloading = false, this.progress = 0, this.error});
@@ -55,10 +72,7 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
     }
     state = const UpdateDownloadState(downloading: true);
     try {
-      final dir = await getTemporaryDirectory();
-      final ext = Platform.isWindows ? 'exe' : 'apk';
-      final path = '${dir.path}${Platform.pathSeparator}BrokenIPTV-update.$ext';
-
+      final path = (await _updateFile()).path;
       await ref.read(updateServiceProvider).download(
         info,
         path,
@@ -74,15 +88,25 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
         exit(0);
       } else {
         // Opens the APK → the system package installer (one confirmation).
-        await OpenFilex.open(path);
-        state = const UpdateDownloadState();
+        final opened = await OpenFilex.open(path);
+        state = UpdateDownloadState(
+          error: opened.type == ResultType.done
+              ? null
+              : 'Android non ha aperto l\'aggiornamento: dai a Broken IPTV il '
+                  'permesso di installare app, poi riprova.',
+        );
       }
     } on UpdateMismatchException {
+      // Quasi sempre è una versione uscita dopo il controllo: si rilegge.
+      ref.invalidate(updateCheckProvider);
       state = const UpdateDownloadState(
-        error: 'Il file scaricato non è quello pubblicato: non lo installo.',
+        error: 'Il file non corrisponde alla versione pubblicata: riprova tra '
+            'qualche minuto.',
       );
-    } catch (_) {
-      state = const UpdateDownloadState(error: 'Aggiornamento non riuscito. Riprova.');
+    } catch (e) {
+      state = UpdateDownloadState(
+        error: isDiskFull(e) ? diskFullText : 'Aggiornamento non riuscito. Riprova.',
+      );
     }
   }
 }

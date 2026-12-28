@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/build_channel.dart';
+import '../../../core/download_support.dart';
+import '../../../state/downloads_providers.dart';
 import '../../../state/profile_providers.dart';
 import '../../../state/sync_providers.dart';
 import '../../common/sync_code_dialog.dart';
@@ -155,6 +157,21 @@ class _NoPlaylistState extends ConsumerState<_NoPlaylist> {
                   ),
                 ),
               ),
+              // Quelli già sul telefono si guardano anche senza abbonamento.
+              if (downloadsSupported() && ref.watch(downloadsProvider).isNotEmpty) ...[
+                const SizedBox(height: 12),
+                TvFocusable(
+                  borderRadius: 14,
+                  onTap: () => context.push('/downloads'),
+                  child: ExcludeFocus(
+                    child: OutlinedButton.icon(
+                      onPressed: () => context.push('/downloads'),
+                      icon: const Icon(Icons.download_done, size: 18),
+                      label: const Text('Film e serie scaricati'),
+                    ),
+                  ),
+                ),
+              ],
               if (_problem != null) ...[
                 const SizedBox(height: 14),
                 Text(

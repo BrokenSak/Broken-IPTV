@@ -12,15 +12,16 @@ DeviceMode? debugDeviceModeOverride;
 
 DeviceMode? _savedMode() => debugDeviceModeOverride ?? DeviceModeService().getSaved();
 
-bool get _isAndroidLike => debugDeviceModeOverride != null || Platform.isAndroid;
+/// Si comporta da app Android (nelle prove, anche sul PC).
+bool get isAndroidLike => debugDeviceModeOverride != null || Platform.isAndroid;
 
 /// Running on a TV/Firestick: the Android APK with the saved device mode set
 /// to [DeviceMode.tv]. Drives TV-only affordances (favourite heart as a badge,
 /// focus landing on the player's main control, TV text fields).
-bool isTvMode() => _isAndroidLike && _savedMode() == DeviceMode.tv;
+bool isTvMode() => isAndroidLike && _savedMode() == DeviceMode.tv;
 
 /// Running on a phone/tablet: the Android APK in touch mode.
-bool isPhoneMode() => _isAndroidLike && _savedMode() == DeviceMode.touch;
+bool isPhoneMode() => isAndroidLike && _savedMode() == DeviceMode.touch;
 
 /// Whether TvFocusable nodes can take focus at all.
 ///
@@ -31,7 +32,7 @@ bool isPhoneMode() => _isAndroidLike && _savedMode() == DeviceMode.touch;
 /// left a TV stuck in touch mode with a dead remote and no way to reach the
 /// settings that fix it. Focusable-but-unfocused nodes are invisible on a
 /// phone: nothing autofocuses there (see below) and taps never focus them.
-bool dpadFocusEnabled() => dpadFocusPolicy(isAndroid: _isAndroidLike);
+bool dpadFocusEnabled() => dpadFocusPolicy(isAndroid: isAndroidLike);
 
 /// Whether `autofocus` requests should be honoured, pre-lighting the first
 /// element of a screen. TV mode, plus the first launch **before a mode
@@ -41,7 +42,7 @@ bool dpadFocusEnabled() => dpadFocusPolicy(isAndroid: _isAndroidLike);
 /// an element lighting up on its own there reads as already selected (reported
 /// twice — the second time about the picker itself).
 bool dpadAutofocusEnabled() => dpadAutofocusPolicy(
-      isAndroid: _isAndroidLike,
+      isAndroid: isAndroidLike,
       savedMode: _savedMode(),
       detectedTv: DeviceModeService.isTvDevice,
     );
@@ -76,7 +77,7 @@ bool dpadAutofocusPolicy({
 /// stray focus. This is the highlight-mode gate a normal Material app applies
 /// automatically; the custom ring bypassed it, hence the phone regression.
 bool dpadHighlightVisible() => dpadAutofocusPolicy(
-      isAndroid: _isAndroidLike,
+      isAndroid: isAndroidLike,
       savedMode: _savedMode(),
       detectedTv: DeviceModeService.isTvDevice,
     );

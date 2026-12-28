@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:broken_iptv/core/theme/app_theme.dart';
 import 'package:broken_iptv/presentation/common/tv_focusable.dart';
 import 'package:broken_iptv/presentation/common/tv_text_field.dart';
 
@@ -237,5 +238,42 @@ void main() {
     await tester.pump();
     expect(editable.widget.focusNode.hasPrimaryFocus, isFalse,
         reason: 'Down must leave editing and resume navigation');
+  });
+
+  testWidgets('TvTextFormField: Indietro chiude la tastiera, OK la riapre, Fine conferma',
+      (tester) async {
+    var submitted = 0;
+    await tester.pumpWidget(wrap(
+      TvTextFormField(autofocusNavigation: true, onSubmitted: () => submitted++),
+    ));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    tester.testTextInput.hide(); // Indietro: lo gestisce la tastiera di Android
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(submitted, 1);
+  });
+
+  testWidgets('TvTextFormField: il fuoco si vede anche su un campo sbagliato',
+      (tester) async {
+    final form = GlobalKey<FormState>();
+    await tester.pumpWidget(wrap(Form(
+      key: form,
+      child: TvTextFormField(autofocusNavigation: true, validator: (_) => 'Manca'),
+    )));
+    await tester.pump();
+    form.currentState!.validate();
+    await tester.pump();
+    final decoration =
+        tester.widget<InputDecorator>(find.byType(InputDecorator)).decoration;
+    expect(decoration.errorText, 'Manca');
+    expect(decoration.errorBorder?.borderSide.color, AppColors.focusRing);
   });
 }

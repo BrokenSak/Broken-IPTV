@@ -49,6 +49,15 @@ void main() {
     addTearDown(container.dispose);
   });
 
+  test('i preferiti restano in ordine di aggiunta', () async {
+    final favorites = container.read(favoritesProvider.notifier);
+    for (final id in ['900', '5', '70']) {
+      await favorites.toggle(FavoriteItem(type: FavoriteType.live, id: id, name: id));
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    expect(container.read(favoritesProvider).map((f) => f.id), ['900', '5', '70']);
+  });
+
   test('lo stesso numero in due playlist sono due titoli diversi', () async {
     final profiles = container.read(profilesProvider.notifier);
     await profiles.upsert(_x('A', 'mario'));

@@ -99,11 +99,13 @@ class SeriesDetail {
     this.coverUrl,
     this.plot,
     this.genre,
+    this.categoryId,
     required this.episodesBySeason,
   });
 
   final String seriesId;
   final String name;
+  final String? categoryId;
   final String? coverUrl;
   final String? plot;
   final String? genre;
@@ -148,6 +150,7 @@ class SeriesDetail {
       coverUrl: asText(info['cover']),
       plot: asText(info['plot']),
       genre: asText(info['genre']),
+      categoryId: asText(info['category_id']),
       episodesBySeason: episodesBySeason,
     );
   }

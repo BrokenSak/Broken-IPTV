@@ -85,6 +85,29 @@ void main() {
       expect(await download('buono', null), isFalse);
     });
 
+    test('il file già buono non si riscarica, uno rovinato sì', () async {
+      final dir = Directory.systemTemp.createTempSync('update');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}${Platform.pathSeparator}app.apk';
+      var requests = 0;
+      final service = UpdateService(
+        dio: Dio()
+          ..httpClientAdapter = _FakeAdapter((_) {
+            requests++;
+            return ResponseBody.fromString('buono', 200);
+          }),
+      );
+      const info = UpdateInfo(
+          build: 9, version: '9', notes: '', downloadUrl: 'https://x/a', sha256: hash);
+      await service.download(info, path);
+      await service.download(info, path);
+      expect(requests, 1);
+      File(path).writeAsStringSync('a metà');
+      await service.download(info, path);
+      expect(requests, 2);
+      expect(File(path).readAsStringSync(), 'buono');
+    });
+
     test('si legge quella della piattaforma, e solo se è un\'impronta', () {
       final j = {...json(5), 'apkSha256': hash.toUpperCase(), 'exeSha256': 'boh'};
       expect(updateFromJson(j, 1, isWindows: false)!.sha256, hash);

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -66,6 +67,61 @@ void main() {
         '#EXTINF:-1,Uno, due\nhttp://h/2.mkv\n');
     expect(p.movies.map((m) => m.name), ['Io, robot', 'Uno, due']);
     expect(p.movies.first.categoryId, 'A, B');
+  });
+
+  test('"4x4" è un\'auto, non la stagione 4', () {
+    final p = parseM3u('${_entry('Avventura 4x4', 'http://h/1.mkv')}'
+        '${_entry('Avventura 4x05', 'http://h/2.mkv')}');
+    expect(p.movies.single.name, 'Avventura 4x4');
+    expect(p.series.values.single.episodesBySeason[4]!.single.episodeNum, 5);
+  });
+
+  test('la stessa serie in due categorie non si mescola', () {
+    String episode(String group, String url) =>
+        _entry('La casa S01E01', url, attrs: 'group-title="$group"');
+    final p = parseM3u(
+        '${episode('Italiano', 'http://h/it.mkv')}${episode('Inglese', 'http://h/en.mkv')}');
+    expect(p.seriesItems.map((s) => s.categoryId), ['Italiano', 'Inglese']);
+    expect([
+      for (final s in p.seriesItems)
+        for (final e in p.series[s.seriesId]!.episodesBySeason[1]!) p.urls[e.id],
+    ], ['http://h/it.mkv', 'http://h/en.mkv']);
+    expect(p.seriesItems.first.seriesId,
+        parseM3u(episode('Italiano', 'http://h/it.mkv')).seriesItems.single.seriesId,
+        reason: 'i preferiti salvati devono restare validi');
+  });
+
+  test('intestazioni chieste dal server: nell\'indirizzo o in una riga a parte', () {
+    final p = parseM3u('${_entry('Uno', 'http://h/1.ts|User-Agent=App%201&Referer=http://r/')}'
+        '#EXTINF:-1,Due\n'
+        '#EXTVLCOPT:http-user-agent=App 2/3 (X; Y)\n'
+        '#EXTVLCOPT:http-referrer=http://r/?a=1&b=2\n'
+        'http://h/2.ts\n'
+        '${_entry('Tre', 'http://h/3.ts')}'
+        '${_entry('Film', 'http://h/f.mkv|User-Agent=X')}');
+    expect(p.channels.map((c) {
+      final (address, headers) = splitStreamUrl(p.urls[c.streamId]!);
+      return '$address $headers';
+    }), [
+      'http://h/1.ts {User-Agent: App 1, Referer: http://r/}',
+      'http://h/2.ts {User-Agent: App 2/3 (X; Y), Referer: http://r/?a=1&b=2}',
+      'http://h/3.ts {}',
+    ]);
+    expect(p.movies.single.containerExtension, 'mkv');
+    expect(splitStreamUrl('http://h/1.ts|User-Agent=100%').$1, 'http://h/1.ts');
+  });
+
+  test('un riempitivo al posto del canale della guida non è un canale della guida', () {
+    final p = parseM3u('${_entry('Uno', 'http://h/1.ts', attrs: 'tvg-id="N/A"')}'
+        '${_entry('Due', 'http://h/2.ts', attrs: 'TVG-ID="due.it"')}');
+    expect(p.channels.map((c) => c.epgChannelId), [null, 'due.it']);
+  });
+
+  test('accenti di una lista vecchia, e una pagina che non è una lista', () {
+    final text = _entry('Perché no', 'http://h/1.mkv');
+    expect(parseM3uBytes(latin1.encode(text)).movies.single.name, 'Perché no');
+    expect(parseM3uBytes(utf8.encode(text)).movies.single.name, 'Perché no');
+    expect(() => parseM3uBytes(utf8.encode('<html>Errore</html>')), throwsException);
   });
 
   test('i canali non aspettano la guida, e una pagina d\'errore si ritenta', () async {

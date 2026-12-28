@@ -91,6 +91,7 @@ class RecommendationRow extends ConsumerWidget {
               name: card.title,
               imageUrl: card.posterUrl,
             ),
+            announce: context,
           ),
         );
       },

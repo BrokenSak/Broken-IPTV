@@ -133,7 +133,11 @@ M3uPlaylist parseM3u(String text) {
         out.seriesItems.add(SeriesItem(
             seriesId: seriesId, name: show, categoryId: group, coverUrl: logo));
         return SeriesDetail(
-            seriesId: seriesId, name: show, coverUrl: logo, episodesBySeason: {});
+            seriesId: seriesId,
+            name: show,
+            categoryId: group,
+            coverUrl: logo,
+            episodesBySeason: {});
       });
       final title = episode[4]!.replaceFirst(RegExp(r'^[\s._\-|:]+'), '').trim();
       (detail.episodesBySeason[season] ??= []).add(Episode(

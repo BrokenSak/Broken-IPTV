@@ -55,6 +55,7 @@ class _SyncCodeDialogState extends State<SyncCodeDialog> {
                 hintText: 'ABCD-EFGH-JKLM',
               ),
               textInputAction: TextInputAction.done,
+              onSubmitted: _confirm,
               inputFormatters: [
                 TextInputFormatter.withFunction((before, after) {
                   final text = syncCodeAsTyped(

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,9 +10,24 @@ import 'tv_focusable.dart';
 /// On Android, tiles support long-press to toggle a favorite (there is no
 /// hover to reveal the heart). Returns null on desktop, where the heart
 /// button is always visible.
-VoidCallback? longPressFavorite(WidgetRef ref, FavoriteItem item) {
-  if (!Platform.isAndroid) return null;
-  return () => ref.read(favoritesProvider.notifier).toggle(item);
+///
+/// [announce]: dove il cuore sul riquadro non c'è, lo dice con un messaggio.
+VoidCallback? longPressFavorite(WidgetRef ref, FavoriteItem item,
+    {BuildContext? announce}) {
+  if (!isAndroidLike) return null;
+  return () {
+    final favorites = ref.read(favoritesProvider.notifier);
+    if (announce != null) {
+      final removed = favorites.isFavorite(item.type, item.id);
+      ScaffoldMessenger.of(announce)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(removed ? 'Tolto dai preferiti' : 'Aggiunto ai preferiti'),
+        ));
+    }
+    favorites.toggle(item);
+  };
 }
 
 /// Long-press action for a "Continua a guardare" tile: opens a small sheet to
@@ -27,7 +40,7 @@ VoidCallback? longPressContinueOptions(
   FavoriteItem favorite,
   Future<void> Function() onRemoveFromContinue,
 ) {
-  if (!Platform.isAndroid) return null;
+  if (!isAndroidLike) return null;
   return () => _showContinueOptions(context, ref, favorite, onRemoveFromContinue);
 }
 
@@ -45,6 +58,8 @@ Future<void> _showContinueOptions(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
     builder: (sheetContext) => SafeArea(
+      // Sulla TV l'ultima voce, ingrandita dal fuoco, usciva dal bordo.
+      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

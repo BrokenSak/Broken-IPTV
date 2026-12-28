@@ -7,6 +7,19 @@ import '../../state/downloads_providers.dart';
 import 'app_dialogs.dart';
 import 'tv_focusable.dart';
 
+/// Elimina uno scaricato, dopo averlo chiesto: riaverlo vuol dire riscaricarlo.
+Future<void> confirmRemoveDownload(
+    BuildContext context, WidgetRef ref, DownloadItem item) async {
+  final downloads = ref.read(downloadsProvider.notifier);
+  final ok = await showAppConfirmDialog(
+    context,
+    title: 'Eliminare lo scaricato?',
+    message: '«${item.name}» si cancella dalla memoria del dispositivo.',
+    confirmLabel: 'Elimina',
+  );
+  if (ok) await downloads.remove(item.key);
+}
+
 /// Reactive download control for a single catalog item. Watches the download
 /// state for [template]'s key and shows: download / progress% (tap cancels) /
 /// downloaded (tap deletes) / retry. Caller must gate visibility on
@@ -64,15 +77,7 @@ class DownloadButton extends ConsumerWidget {
       case DownloadStatus.completed:
         icon = Icons.download_done;
         label = 'Scaricato';
-        onTap = () async {
-          final ok = await showAppConfirmDialog(
-            context,
-            title: 'Rimuovere il download?',
-            message: '"${template.name}" verrà eliminato dalla memoria del dispositivo.',
-            confirmLabel: 'Rimuovi',
-          );
-          if (ok) await ref.read(downloadsProvider.notifier).remove(template.key);
-        };
+        onTap = () => confirmRemoveDownload(context, ref, template);
       case DownloadStatus.failed:
         icon = Icons.refresh;
         label = 'Riprova';

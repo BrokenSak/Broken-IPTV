@@ -35,7 +35,13 @@ class UpdateMismatchException implements Exception {
 /// (system installer on Android, run the installer on Windows) — a sideload
 /// app can't self-install silently.
 class UpdateService {
-  UpdateService({Dio? dio}) : _dio = dio ?? Dio();
+  UpdateService({Dio? dio})
+      : _dio = dio ??
+            // Senza limiti, su una rete muta l'avviso girava per sempre.
+            Dio(BaseOptions(
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(seconds: 60),
+            ));
 
   final Dio _dio;
 
@@ -76,7 +82,8 @@ class UpdateService {
   }
 
   /// Downloads the artifact to [savePath], reporting 0..1 progress, and checks
-  /// it against [UpdateInfo.sha256].
+  /// it against [UpdateInfo.sha256]. Se lì c'è già il file giusto (la conferma
+  /// di Android annullata, o il permesso ancora da dare) non lo riscarica.
   ///
   /// ⚠️ Un file che non corrisponde — o di cui non si conosce l'impronta — si
   /// cancella: chi chiama sta per **eseguirlo**.
@@ -87,6 +94,8 @@ class UpdateService {
   }) async {
     final expected = info.sha256;
     if (expected == null) throw const UpdateMismatchException();
+    final file = File(savePath);
+    if (await file.exists() && await _digest(file) == expected) return;
     await _dio.download(
       info.downloadUrl,
       savePath,
@@ -94,16 +103,18 @@ class UpdateService {
         if (total > 0) onProgress?.call(received / total);
       },
     );
-    final file = File(savePath);
-    final sink = const DartSha256().newHashSink();
-    await file.openRead().forEach(sink.add);
-    sink.close();
-    final digest = sink.hashSync().bytes;
-    final actual = [for (final b in digest) b.toRadixString(16).padLeft(2, '0')].join();
-    if (actual != expected) {
+    if (await _digest(file) != expected) {
       await file.delete();
       throw const UpdateMismatchException();
     }
+  }
+
+  static Future<String> _digest(File file) async {
+    final sink = const DartSha256().newHashSink();
+    await file.openRead().forEach(sink.add);
+    sink.close();
+    return [for (final b in sink.hashSync().bytes) b.toRadixString(16).padLeft(2, '0')]
+        .join();
   }
 }
 

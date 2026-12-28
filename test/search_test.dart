@@ -101,6 +101,15 @@ void main() {
     c.read(adultLockProvider.notifier).removePin();
   });
 
+  test('un catalogo grande, preparato fuori dal thread dell\'interfaccia', () async {
+    channels = [
+      for (var i = 0; i < 5000; i++) Channel(streamId: '$i', name: 'Canale $i', categoryId: '1'),
+      ...channels,
+    ];
+    final found = (await search(open(), 'canale 4999')).channels;
+    expect(found.map((c) => c.streamId), ['4999']);
+  });
+
   test('senza categorie non si sa cosa è per adulti: non si mostra niente', () async {
     categories = const [];
     final c = open();

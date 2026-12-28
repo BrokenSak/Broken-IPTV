@@ -1,4 +1,15 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
+
+/// Memoria piena: 28 su Android, 39 e 112 su Windows.
+bool isDiskFull(Object error) {
+  final cause = error is DioException ? error.error : error;
+  return cause is FileSystemException &&
+      const {28, 39, 112}.contains(cause.osError?.errorCode);
+}
+
+const diskFullText = 'Non c\'è abbastanza spazio: libera un po\' di memoria e riprova.';
 
 /// Toglie gli indirizzi da un testo che finisce a schermo.
 ///

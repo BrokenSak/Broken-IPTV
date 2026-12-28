@@ -11,6 +11,7 @@ import 'package:riverpod/misc.dart' show Override;
 
 import 'package:broken_iptv/core/theme/app_theme.dart';
 import 'package:broken_iptv/core/ui_mode.dart';
+import 'package:broken_iptv/data/models/favorite_item.dart';
 import 'package:broken_iptv/data/models/series_item.dart';
 import 'package:broken_iptv/data/models/vod_item.dart';
 import 'package:broken_iptv/data/models/xtream_category.dart';
@@ -18,8 +19,10 @@ import 'package:broken_iptv/data/repositories/series_repository.dart';
 import 'package:broken_iptv/data/repositories/vod_repository.dart';
 import 'package:broken_iptv/data/services/device_mode_service.dart';
 import 'package:broken_iptv/data/services/storage_service.dart';
+import 'package:broken_iptv/data/services/update_service.dart';
 import 'package:broken_iptv/data/services/xtream_session.dart';
 import 'package:broken_iptv/presentation/common/catalog_scaffold.dart';
+import 'package:broken_iptv/presentation/common/favorite_button.dart';
 import 'package:broken_iptv/presentation/common/tv_focusable.dart';
 import 'package:broken_iptv/presentation/screens/home/home_screen.dart';
 import 'package:broken_iptv/presentation/screens/onboarding/device_mode_screen.dart';
@@ -53,6 +56,12 @@ import 'package:broken_iptv/state/vod_providers.dart';
 /// logici**, che è il vero motivo per cui su quella TV le cose non ci stanno.
 const Size _kFirestickPhysical = Size(1920, 1080);
 const double _kFirestickDpr = 2.0;
+
+class _EndlessDownload extends UpdateDownloadController {
+  @override
+  Future<void> downloadAndInstall(UpdateInfo info) async =>
+      state = const UpdateDownloadState(downloading: true, progress: 0.1);
+}
 
 XtreamSession _fakeSession() =>
     XtreamSession(host: 'http://fake-host', username: 'u', password: 'p');
@@ -326,6 +335,67 @@ void main() {
       expect(focused(), startsWith('Titolo 2'));
       await press(LogicalKeyboardKey.arrowDown);
       expect(focused(), 'Aggiorna lista');
+    });
+
+    testWidgets('avviso di aggiornamento: mentre scarica il fuoco resta lì', (tester) async {
+      tester.view.physicalSize = _kFirestickPhysical;
+      tester.view.devicePixelRatio = _kFirestickDpr;
+      addTearDown(tester.view.reset);
+      await _auditScreen(tester, const HomeScreen(), name: 'Home con avviso', overrides: [
+        updateCheckProvider.overrideWith((ref) async => const UpdateInfo(
+            build: 99, version: '9', notes: 'Novità', downloadUrl: '', sha256: null)),
+        updateDownloadProvider.overrideWith(_EndlessDownload.new),
+        homeRowsProvider.overrideWith((ref) async => (playlist: null, rows: <HomeRow>[])),
+      ]);
+      FocusNode focus() => FocusManager.instance.primaryFocus!;
+      final button = Focus.of(tester.element(find
+          .descendant(
+              of: find.widgetWithText(TvFocusable, 'Aggiorna'),
+              matching: find.byType(Builder))
+          .first));
+      button.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await _settle(tester);
+      expect(find.text('Aggiorna'), findsNothing);
+      expect(focus(), button);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await _settle(tester);
+      expect(find.textContaining('STUB'), findsNothing);
+    });
+
+    testWidgets('pressione lunga: il foglio sta nello schermo, la Home risponde',
+        (tester) async {
+      tester.view.physicalSize = _kFirestickPhysical;
+      tester.view.devicePixelRatio = _kFirestickDpr;
+      addTearDown(tester.view.reset);
+      const item = FavoriteItem(type: FavoriteType.vod, id: '1', name: 'Film');
+      await tester.pumpWidget(ProviderScope(
+        child: _shell(Scaffold(
+          body: Consumer(
+            builder: (context, ref, _) => Column(children: [
+              TextButton(
+                onPressed: longPressContinueOptions(context, ref, item, () async {}),
+                child: const Text('foglio'),
+              ),
+              TextButton(
+                onPressed: longPressFavorite(ref, item, announce: context),
+                child: const Text('cuore'),
+              ),
+            ]),
+          ),
+        )),
+      ));
+      await tester.tap(find.text('foglio'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rimuovi da Continua a guardare'), findsOneWidget);
+      expect(await _clippedRings(tester), isEmpty);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('cuore'));
+      await tester.pump();
+      expect(find.text('Aggiunto ai preferiti'), findsOneWidget);
     });
 
     testWidgets('impostazioni', (tester) async {

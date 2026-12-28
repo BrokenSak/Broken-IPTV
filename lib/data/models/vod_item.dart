@@ -65,11 +65,13 @@ class VodDetail {
     this.cast,
     this.director,
     this.rating,
+    this.categoryId,
     required this.containerExtension,
   });
 
   final String streamId;
   final String name;
+  final String? categoryId;
   final String? posterUrl;
   final String? plot;
   final String? genre;
@@ -92,6 +94,7 @@ class VodDetail {
       cast: asText(info['cast']),
       director: asText(info['director']),
       rating: VodItem._asDouble(info['rating']),
+      categoryId: asText(movieData['category_id']),
       containerExtension: asText(movieData['container_extension']) ?? 'mp4',
     );
   }

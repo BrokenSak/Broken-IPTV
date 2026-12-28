@@ -7,7 +7,9 @@ import '../../../data/models/download_item.dart';
 import '../../../state/downloads_providers.dart';
 import '../../../data/models/watch_progress.dart';
 import '../../../state/watch_progress_providers.dart';
+import '../../common/download_button.dart';
 import '../../common/icon_action.dart';
+import '../../common/pin_dialog.dart';
 import '../../common/poster_image.dart';
 import '../../common/tv_focusable.dart';
 import '../../common/watch_bar.dart';
@@ -20,7 +22,7 @@ class DownloadsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final items = ref.watch(downloadsProvider);
+    final (:items, :hidden) = ref.watch(visibleDownloadsProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -28,12 +30,12 @@ class DownloadsScreen extends ConsumerWidget {
         leading: tvBackButton(context),
         title: const Text('Scaricati'),
       ),
-      body: items.isEmpty
+      body: items.isEmpty && hidden == 0
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(32),
                 child: Text(
-                  'Nessun download.\nScarica un film o un episodio per guardarlo offline.',
+                  'Ancora niente.\nScarica un film o un episodio per guardarlo senza connessione.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textSecondary),
                 ),
@@ -41,13 +43,33 @@ class DownloadsScreen extends ConsumerWidget {
             )
           : ListView.separated(
               padding: const EdgeInsets.all(16),
-              itemCount: items.length,
+              itemCount: items.length + (hidden > 0 ? 1 : 0),
               separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) =>
-                  _DownloadTile(item: items[index], autofocus: index == 0),
+              itemBuilder: (context, index) => index == items.length
+                  ? _HiddenByPin(count: hidden, autofocus: index == 0)
+                  : _DownloadTile(item: items[index], autofocus: index == 0),
             ),
     );
   }
+}
+
+/// Gli scaricati per adulti, finché il PIN è chiuso.
+class _HiddenByPin extends ConsumerWidget {
+  const _HiddenByPin({required this.count, required this.autofocus});
+
+  final int count;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TvFocusable(
+        borderRadius: 12,
+        autofocus: autofocus,
+        onTap: () => askAdultPin(context, ref),
+        child: ListTile(
+          leading: const Icon(Icons.lock_outline, color: Colors.white),
+          title: Text('Adulti ($count)'),
+        ),
+      );
 }
 
 class _DownloadTile extends ConsumerWidget {
@@ -106,7 +128,7 @@ class _DownloadTile extends ConsumerWidget {
     // icon takes the autofocus instead, so the screen always has a landing
     // spot for the D-pad (a list starting with a queued/failed download used
     // to leave the remote with nothing focused at all).
-    final actions = _actions(notifier, autofocus: autofocus && !canPlay);
+    final actions = _actions(context, ref, notifier, autofocus: autofocus && !canPlay);
 
     return Row(
       children: [
@@ -134,7 +156,7 @@ class _DownloadTile extends ConsumerWidget {
             const Icon(Icons.play_circle_outline, size: 16, color: Colors.white),
             const SizedBox(width: 6),
             Text(
-              item.total > 0 ? 'Pronto • ${_fmtBytes(item.total)}' : 'Pronto per la visione offline',
+              item.total > 0 ? 'Pronto • ${_fmtBytes(item.total)}' : 'Pronto',
               style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
             ),
           ],
@@ -158,7 +180,7 @@ class _DownloadTile extends ConsumerWidget {
         return const Text('In coda…', style: TextStyle(color: AppColors.textSecondary, fontSize: 12));
       case DownloadStatus.failed:
         return Text(
-          item.error ?? 'Download non riuscito.',
+          item.error ?? 'Non riuscito.',
           style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
         );
     }
@@ -166,7 +188,8 @@ class _DownloadTile extends ConsumerWidget {
 
   /// Row actions as [IconAction]s (own focus ring, OK works): plain
   /// IconButtons had invisible focus with this theme.
-  List<Widget> _actions(DownloadsNotifier notifier, {bool autofocus = false}) {
+  List<Widget> _actions(BuildContext context, WidgetRef ref, DownloadsNotifier notifier,
+      {bool autofocus = false}) {
     switch (item.status) {
       case DownloadStatus.downloading:
       case DownloadStatus.queued:
@@ -198,7 +221,7 @@ class _DownloadTile extends ConsumerWidget {
           IconAction(
             icon: Icons.delete_outline,
             tooltip: 'Elimina',
-            onTap: () => notifier.remove(item.key),
+            onTap: () => confirmRemoveDownload(context, ref, item),
           ),
         ];
     }

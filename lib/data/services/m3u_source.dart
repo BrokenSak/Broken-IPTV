@@ -126,6 +126,7 @@ class M3uSource implements ContentSource {
     return VodDetail(
       streamId: vodId,
       name: item?.name ?? 'Film',
+      categoryId: item?.categoryId,
       posterUrl: item?.posterUrl,
       containerExtension: item?.containerExtension ?? 'mp4',
     );

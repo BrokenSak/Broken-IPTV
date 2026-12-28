@@ -50,30 +50,32 @@ class UpdateBanner extends ConsumerWidget {
                       style: const TextStyle(color: AppColors.textSecondary, fontSize: 12))
                 else if (info.notes.isNotEmpty)
                   Text(info.notes,
-                      maxLines: 2,
+                      // Sul telefono in due righe non ci sta quasi niente.
+                      maxLines: MediaQuery.sizeOf(context).width < 600 ? 5 : 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
               ],
             ),
           ),
           const SizedBox(width: 12),
-          if (download.downloading)
-            _DownloadProgress(progress: download.progress)
-          else
-            TvFocusable(
-              borderRadius: 12,
-              // White button → black ring (a white one would vanish on it).
-              onTap: () => ref.read(updateDownloadProvider.notifier).downloadAndInstall(info),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(Portable.active ? 'Scarica' : 'Aggiorna',
-                    style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w700)),
-              ),
-            ),
+          // ⚠️ Lo stesso riquadro anche mentre scarica: togliendolo, il fuoco del
+          // telecomando finiva sul primo della Home e un altro OK apriva la TV.
+          TvFocusable(
+            borderRadius: 12,
+            onTap: () => ref.read(updateDownloadProvider.notifier).downloadAndInstall(info),
+            child: download.downloading
+                ? _DownloadProgress(progress: download.progress)
+                : Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(Portable.active ? 'Scarica' : 'Aggiorna',
+                        style: const TextStyle(
+                            color: Colors.black, fontWeight: FontWeight.w700)),
+                  ),
+          ),
         ],
       ),
     );

@@ -25,6 +25,7 @@ class DownloadItem {
     this.seriesId,
     this.episodeId,
     this.episodeLabel,
+    this.adult,
     this.status = DownloadStatus.queued,
     this.received = 0,
     this.total = 0,
@@ -50,6 +51,9 @@ class DownloadItem {
   final String? seriesId;
   final String? episodeId;
   final String? episodeLabel;
+
+  /// È per adulti; null se non si sa (scaricato prima che si segnasse).
+  final bool? adult;
 
   final DownloadStatus status;
   final int received;
@@ -78,6 +82,7 @@ class DownloadItem {
     String? filePath,
     int? received,
     int? total,
+    bool? adult,
     Object? error = _keep,
   }) {
     return DownloadItem(
@@ -93,6 +98,7 @@ class DownloadItem {
       seriesId: seriesId,
       episodeId: episodeId,
       episodeLabel: episodeLabel,
+      adult: adult ?? this.adult,
       status: status ?? this.status,
       received: received ?? this.received,
       total: total ?? this.total,
@@ -113,6 +119,7 @@ class DownloadItem {
         'seriesId': seriesId,
         'episodeId': episodeId,
         'episodeLabel': episodeLabel,
+        'adult': adult,
         'status': status.name,
         'received': received,
         'total': total,
@@ -133,6 +140,7 @@ class DownloadItem {
         seriesId: m['seriesId'] as String?,
         episodeId: m['episodeId'] as String?,
         episodeLabel: m['episodeLabel'] as String?,
+        adult: m['adult'] as bool?,
         status: DownloadStatus.values.firstWhere(
             (s) => s.name == m['status'],
             orElse: () => DownloadStatus.failed),
