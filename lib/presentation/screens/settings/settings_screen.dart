@@ -238,7 +238,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               leading: Icon(Icons.cleaning_services_outlined),
               title: Text('Svuota cache', style: _kItemTitle),
               subtitle: Text(
-                'elimina tutti i dati personali dell\'applicazione sul dispositivo',
+                'Elimina tutti i dati personali dell\'applicazione sul dispositivo',
                 style: _kItemDesc,
               ),
             ),
@@ -563,9 +563,16 @@ class _AccountSection extends ConsumerWidget {
           return scheda(rows);
         }
 
-        if (a.status != null) {
+        if (a.status case final status?) {
+          final words = switch (status.toLowerCase()) {
+            'active' => 'Attivo',
+            'expired' => 'Scaduto',
+            'banned' => 'Bloccato',
+            'disabled' => 'Disattivato',
+            _ => status,
+          };
           row(Icons.verified_user_outlined, 'Stato',
-              a.isTrial == true ? '${a.status} (prova)' : a.status!);
+              a.isTrial == true ? '$words (prova)' : words);
         }
         if (a.expiresAt != null) {
           row(Icons.event_outlined, 'Scadenza', '${_fmtDate(a.expiresAt!)}  •  ${_countdown(a.expiresAt!)}');
@@ -809,7 +816,7 @@ class _SpeedTestTileState extends ConsumerState<_SpeedTestTile> {
                 ? const SizedBox(
                     width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.speed),
-            title: Text(_running ? 'Test in corso...' : 'Esegui speed test', style: _kItemTitle),
+            title: Text(_running ? 'Misuro…' : 'Prova la velocità', style: _kItemTitle),
             subtitle: const Text('Misura la velocità della tua connessione (fast.com)', style: _kItemDesc),
           ),
         ),

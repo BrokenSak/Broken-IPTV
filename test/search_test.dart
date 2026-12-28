@@ -23,6 +23,19 @@ const _categories = [
   XtreamCategory(id: '9', name: 'XXX ADULTI'),
 ];
 
+/// Conta quante volte si legge il suo nome.
+class _Watched extends VodItem {
+  _Watched() : super(streamId: '1', name: 'Mai cercato', categoryId: '1');
+
+  int reads = 0;
+
+  @override
+  String get name {
+    reads++;
+    return super.name;
+  }
+}
+
 void main() {
   var channels = const <Channel>[];
   var movies = const <VodItem>[];
@@ -108,6 +121,19 @@ void main() {
     ];
     final found = (await search(open(), 'canale 4999')).channels;
     expect(found.map((c) => c.streamId), ['4999']);
+  });
+
+  test('lettera dopo lettera, l\'indice si prepara una volta sola', () async {
+    final film = _Watched();
+    movies = [film];
+    final c = open();
+    for (final q in ['spi', 'spid', 'spide']) {
+      final sub = c.listen(searchProvider(q), (_, _) {});
+      await c.read(searchProvider(q).future);
+      sub.close();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(film.reads, 1);
   });
 
   test('senza categorie non si sa cosa è per adulti: non si mostra niente', () async {

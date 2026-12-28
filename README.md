@@ -39,7 +39,7 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
   mostrando **solo i titoli che sono nella tua playlist**
 - L'abbinamento avviene sul dispositivo: l'elenco dei tuoi titoli non viene inviato a nessuno
 
-### 📺 Live TV
+### 📺 TV in diretta
 - Canali per categoria, con **EPG** sotto la lista e offset orario configurabile
 - Overlay con l'elenco dei canali direttamente nel player
 - Guida completa scaricata in una sola richiesta (`xmltv.php`), con cache locale per profilo
@@ -70,7 +70,7 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 ### ⚙️ Player
 - Motore `media_kit` (libmpv): scelta della lingua di audio e sottotitoli, rapporto d'aspetto, velocità e salti configurabili
 - Riconnessione automatica, anche quando il server si blocca, e passaggio automatico da `.ts` a `.m3u8`
-- Pannello account (scadenza, connessioni, server) e speed test integrato
+- Pannello account (scadenza, connessioni, server) e prova della velocità integrata
 
 ## Stack
 

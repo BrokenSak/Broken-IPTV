@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/adult_filter.dart';
@@ -58,6 +60,14 @@ typedef _Index<T> = ({List<T> items, List<String> names});
 FutureProvider<_Index<T>> _index<T>(
         FutureProvider<List<T>> catalog, String Function(T) name) =>
     FutureProvider.autoDispose((ref) async {
+      // A ogni lettera la ricerca di prima si chiude: l'indice le sopravvive un
+      // minuto, se no su centomila titoli si rifarebbe ogni volta.
+      final link = ref.keepAlive();
+      Timer? expiry;
+      ref
+        ..onCancel(() => expiry = Timer(const Duration(minutes: 1), link.close))
+        ..onResume(() => expiry?.cancel())
+        ..onDispose(() => expiry?.cancel());
       final items = await ref.watch(catalog.future);
       return (items: items, names: await _foldAll([for (final i in items) name(i)]));
     }, retry: mai);

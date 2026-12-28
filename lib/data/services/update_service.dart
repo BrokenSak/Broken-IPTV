@@ -51,10 +51,13 @@ class UpdateService {
   static const _versionUrl =
       'https://raw.githubusercontent.com/BrokenSak/Broken-IPTV/main/version.json';
 
-  /// Returns an [UpdateInfo] when the published build is higher than
-  /// [currentBuild], else null. Never throws — a failed check (offline, etc.)
-  /// just means "no update offered".
-  Future<UpdateInfo?> check(int currentBuild) async {
+  /// Quello che ha detto l'ultimo controllo riuscito.
+  UpdateInfo? latest;
+
+  /// Rilegge la versione pubblicata: [latest] diventa la novità, o null se
+  /// [currentBuild] è già l'ultima. Falso, e [latest] resta com'era, se non si
+  /// riesce a saperlo. Non lancia mai.
+  Future<bool> check(int currentBuild) async {
     try {
       final resp = await _dio.get<String>(
         _versionUrl,
@@ -71,13 +74,12 @@ class UpdateService {
           headers: const {'Cache-Control': 'no-cache'},
         ),
       );
-      final raw = resp.data;
-      if (raw == null || raw.trim().isEmpty) return null;
-      final data = jsonDecode(raw);
-      if (data is! Map) return null;
-      return updateFromJson(data.cast<String, dynamic>(), currentBuild);
+      final data = jsonDecode(resp.data ?? '');
+      if (data is! Map) return false;
+      latest = updateFromJson(data.cast<String, dynamic>(), currentBuild);
+      return true;
     } catch (_) {
-      return null;
+      return false;
     }
   }
 

@@ -223,6 +223,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// avrebbe preso il posto del punto vero.
   int _keepPointMs = 0;
 
+  /// Quanto durava questo video l'ultima volta, o prima di una caduta.
+  Duration _knownDuration = Duration.zero;
+
+  /// [_duration] è zero finché il motore non annuncia quella del file appena
+  /// aperto.
+  Duration get _shownDuration =>
+      _duration > Duration.zero ? _duration : _knownDuration;
+
+  /// Quello che scorre non è il video: preso per buono, un film a metà
+  /// risultava visto e perdeva il punto.
+  bool get _isNotice => isPanelNotice(_duration, known: _knownDuration);
+
   /// La ripresa l'ha chiesta chi guarda: si offre "Ricomincia da capo".
   bool _offerRestart = false;
 
@@ -314,6 +326,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _pointMs = widget.resumeMs;
     _offerRestart = widget.resumeMs > 0;
     _watchProgress = ref.read(watchProgressProvider.notifier);
+    _knownDuration = Duration(milliseconds: _stored?.durationMs ?? 0);
     // Cached for the same reason as _watchProgress: dispose() must not touch
     // `ref` (it can throw and abort teardown).
     _sync = ref.read(syncProvider.notifier);
@@ -341,7 +354,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (mounted && !_loading) _onStreamError(message);
       }),
       _player.stream.completed.listen((completed) {
-        if (mounted && !_loading && completed) _onStreamEnd();
+        if (mounted && !_loading && completed) unawaited(_onStreamEnd());
       }),
       _player.stream.buffering.listen((buffering) {
         if (mounted) setState(() => _buffering = buffering);
@@ -356,13 +369,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (mounted) setState(() => _playing = playing);
       }),
       _player.stream.position.listen((position) {
-        if (mounted && !_loading) _onPosition(position);
+        // In attesa di riprovare, è ancora del video caduto.
+        if (mounted && !_loading && !_waitingRetry) _onPosition(position);
       }),
       _player.stream.duration.listen((duration) {
         if (!mounted || _loading) return;
         // Sulla diretta cresce di continuo e non si mostra: niente ridisegni.
         final changed = !_isLive && duration.inSeconds != _duration.inSeconds;
         _duration = duration;
+        if (!_isLive && duration > _knownDuration) _knownDuration = duration;
+        // La sua posizione può essere arrivata prima.
+        if (_isNotice) _pointMs = _openedAtMs;
         if (changed) setState(() {});
       }),
       _player.stream.volume.listen((volume) {
@@ -402,7 +419,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (url != null) {
       unawaited(_open(url));
     } else {
-      _error = 'Nessuno stream da riprodurre.';
+      _error = 'Nessun video da riprodurre.';
     }
     _scheduleHide();
     _stallTimer = Timer.periodic(_stallCheck, (_) => _checkStall());
@@ -467,6 +484,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _progressed = false;
     _ended = false;
     _openedAtMs = _isLive ? 0 : _pointMs;
+    _duration = Duration.zero;
     _stallTicks = 0;
     _autoAudioApplied = false;
     _autoSubtitleApplied = false;
@@ -507,9 +525,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       if (arrived) _keepPointMs = 0;
       _cancelSeek();
     }
-    if (_reconnect.advanced(position)) _lastDrop = null;
     if ((ms - _openedAtMs).abs() > 1500) _progressed = true;
-    if (ms > 0) _pointMs = ms;
+    if (!_isNotice) {
+      if (_reconnect.advanced(position)) _lastDrop = null;
+      if (ms > 0) _pointMs = ms;
+    }
     // Il motore ne manda una per fotogramma: a schermo cambia ogni secondo, e
     // sulla diretta mai.
     final changed = !_isLive && position.inSeconds != _position.inSeconds;
@@ -522,7 +542,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _onStarted(int ms) {
     _started = true;
     if (_reconnecting) setState(() => _reconnecting = false);
-    if (_openedAtMs < kMinResumeMs) return;
+    if (_openedAtMs < kMinResumeMs || _isNotice) return;
     if (ms < 5000) {
       _keepPointMs = _openedAtMs;
       _say('Questo video non si può riprendere da metà: riparte dall\'inizio.');
@@ -547,9 +567,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _onDrop();
   }
 
-  void _onStreamEnd() {
+  Future<void> _onStreamEnd() async {
     if (_isLive) {
       _onDrop();
+      return;
+    }
+    if (_duration == Duration.zero) {
+      // Un filmato finito all'istante: quanto dura si sa un attimo dopo.
+      final opening = _openings;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      if (!mounted || opening != _openings) return;
+    }
+    if (_isNotice) {
+      // Aprendo da metà finisce subito, e il collegamento può liberarsi fra
+      // poco. Dall'inizio invece si è visto, e ripeterlo non serve.
+      _openedAtMs > _duration.inMilliseconds
+          ? _onDrop()
+          : _fail(streamFailureText(isLive: false, isLocal: _isLocal));
       return;
     }
     final position = Duration(milliseconds: _pointMs);
@@ -566,7 +600,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         _fail(streamFailureText(isLive: false, isLocal: _isLocal, cut: true));
       case StreamEnd.finished:
         // Il punto salvato sta oltre la fine di questo file.
-        if (_openedAtMs > 0 && !_progressed && _lastDrop == null) {
+        if (_openedAtMs > 0 &&
+            _lastDrop == null &&
+            (!_progressed || _openedAtMs > _duration.inMilliseconds)) {
           _pointMs = 0;
           unawaited(_open(_currentUrl));
           return;
@@ -584,6 +620,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _onDrop() {
     // Una caduta sola produce più righe d'errore: valgono un tentativo.
     if (_waitingRetry) return;
+    _maybeSaveProgress(force: true);
     if (_background) {
       _reopenOnReturn = true;
       return;
@@ -733,22 +770,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return 'SD';
   }
 
-  /// The position already stored for whatever is playing, if any.
-  int? get _storedPositionMs {
-    final existing = _isVod
-        ? _watchProgress.forVod(widget.vodId!)
-        : (_currentEpisodeId == null
-            ? null
-            : _watchProgress.forEpisode(widget.seriesId!, _currentEpisodeId!));
-    return existing?.positionMs;
-  }
+  /// Quello che è già salvato per il video in corso.
+  WatchProgress? get _stored => _isVod
+      ? _watchProgress.forVod(widget.vodId!)
+      : !_isSeries || _currentEpisodeId == null
+          ? null
+          : _watchProgress.forEpisode(widget.seriesId!, _currentEpisodeId!);
 
   /// [watched]: visto, anche se non è arrivato proprio in fondo (dai titoli di
   /// coda si è passati all'episodio dopo).
   void _maybeSaveProgress({bool force = false, bool watched = false}) {
     if (_isLive || (!_isVod && !_isSeries)) return;
-    final dur = _duration.inMilliseconds;
-    if (dur <= 0) return;
+    final dur = (watched ? _shownDuration : _duration).inMilliseconds;
+    if (dur <= 0 || _isNotice) return;
     final pos = watched || _ended ? dur : _pointMs;
     if (pos < _keepPointMs) return;
     // Throttle to roughly one write every 5 seconds.
@@ -758,7 +792,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     // backing out before playback reached the saved point (a slow panel, the
     // wrong film, a channel that won't start) stamped `positionMs ≈ 0` on top
     // of it.
-    if (!shouldWriteProgress(positionMs: pos, existingPositionMs: _storedPositionMs)) {
+    if (!shouldWriteProgress(positionMs: pos, existingPositionMs: _stored?.positionMs)) {
       return;
     }
     _lastSavedMs = pos;
@@ -928,9 +962,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _seekTo(Duration target) {
     if (_isLive || _error != null) return;
     var to = target < Duration.zero ? Duration.zero : target;
-    if (_duration > Duration.zero && to > _duration) to = _duration;
+    if (_shownDuration > Duration.zero && to > _shownDuration) to = _shownDuration;
     _cancelSeek();
-    _pointMs = to.inMilliseconds;
+    if (!_isNotice) _pointMs = to.inMilliseconds;
     setState(() {
       _seekTarget = to;
       _position = to;
@@ -1287,7 +1321,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         isLive: _isLive,
         hasNextEpisode: _isSeries && _findNextEpisode() != null,
         position: _position,
-        duration: _duration,
+        duration: _shownDuration,
         creditsWindow: _creditsWindow,
       );
 
@@ -1326,7 +1360,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _offerRestart = point > 0;
       _lastDrop = null;
       _reconnecting = false;
-      _duration = Duration.zero;
+      _knownDuration = Duration(milliseconds: _stored?.durationMs ?? 0);
     });
     _retryTimer?.cancel();
     _reconnect.reset();
@@ -1561,7 +1595,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         onMenu: _onMenu,
                         showVolume: !Platform.isAndroid,
                         position: _position,
-                        duration: _duration,
+                        duration: _shownDuration,
                         volume: _volume,
                         rate: _rate,
                         subtitlesOn: _subtitlesOn,

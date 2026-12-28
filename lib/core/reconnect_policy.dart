@@ -76,6 +76,13 @@ final _harmless = RegExp(
 /// Il server non permette di spostarsi: né salti né ripresa da metà.
 bool isSeekRefused(String message) => message.startsWith('Cannot seek in this');
 
+/// Al posto del video è arrivato un avviso: finiti i collegamenti, certi
+/// pannelli mandano un filmato di pochi secondi. [known] è quanto durava prima.
+bool isPanelNotice(Duration duration, {required Duration known}) =>
+    duration > Duration.zero &&
+    duration < const Duration(minutes: 5) &&
+    duration * 2 < known;
+
 /// Dove ci si è fermati, quando il flusso finisce.
 enum StreamEnd {
   /// È finito davvero.

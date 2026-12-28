@@ -669,8 +669,8 @@ void _functionAndHighlightTests() {
     await _pressOk(tester);
     await tester.pumpAndSettle();
 
-    expect(find.text('Sottotitoli on'), findsOneWidget);
-    expect(find.text('Sottotitoli off'), findsWidgets);
+    expect(find.text('Con i sottotitoli'), findsOneWidget);
+    expect(find.text('Senza sottotitoli'), findsWidgets);
 
     // Currently off → the focus sits on "off"; Down reaches "on".
     await _press(tester, LogicalKeyboardKey.arrowDown);

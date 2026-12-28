@@ -128,6 +128,16 @@ void main() {
     });
   });
 
+  test('un avviso al posto del film si riconosce dalla durata', () {
+    bool notice(int seconds, int known) =>
+        isPanelNotice(Duration(seconds: seconds), known: Duration(seconds: known));
+    expect(notice(15, 6000), isTrue);
+    expect(notice(240, 240), isFalse, reason: 'una puntata corta');
+    expect(notice(5400, 12000), isFalse, reason: 'un\'altra versione del film');
+    expect(notice(15, 0), isFalse, reason: 'mai visto: non si sa quanto dura');
+    expect(notice(0, 6000), isFalse, reason: 'la durata non è ancora arrivata');
+  });
+
   test('il messaggio finale non porta mai indirizzi', () {
     for (final isLive in [true, false]) {
       for (final isLocal in [true, false]) {

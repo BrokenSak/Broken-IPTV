@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import '../../core/stable_hash.dart';
 import '../models/channel.dart';
@@ -42,6 +43,7 @@ const _noGuide = {'none', 'null', 'undefined', 'n/a', '0', '-', '.', 'no_id', 'u
 /// deve prendere il posto della lista buona.
 M3uPlaylist parseM3uBytes(List<int> bytes) {
   var text = utf8.decode(bytes, allowMalformed: true);
+  var wasLatin1 = false;
   if (text.contains('\uFFFD')) {
     // Le liste vecchie sono in Latin-1: lì ogni accento è un carattere rotto,
     // mentre in UTF-8 lo è al massimo qualcuno.
@@ -50,12 +52,15 @@ M3uPlaylist parseM3uBytes(List<int> bytes) {
       if (c == 0xFFFD) broken++;
       if (c > 0x7F && c != 0xFFFD) good++;
     }
-    if (broken > good) text = latin1.decode(bytes);
+    if (broken > good) {
+      text = latin1.decode(bytes);
+      wasLatin1 = true;
+    }
   }
   if (!text.contains('#EXTINF')) {
     throw Exception('Il link non contiene una playlist M3U.');
   }
-  return parseM3u(text);
+  return parseM3u(text, wasLatin1: wasLatin1);
 }
 
 /// Legge una playlist M3U.
@@ -66,7 +71,10 @@ M3uPlaylist parseM3uBytes(List<int> bytes) {
 /// in cima alla lista spostava ogni preferito sul titolo accanto. E due canali
 /// con lo stesso `tvg-id` (HD e 4K) hanno id diversi, se no parte sempre
 /// l'ultimo.
-M3uPlaylist parseM3u(String text) {
+///
+/// [wasLatin1]: una lista vecchia. Fino alla 1.18 si leggeva con gli accenti
+/// rotti, e gli id già salvati vengono da quei nomi: si continua a farli così.
+M3uPlaylist parseM3u(String text, {bool wasLatin1 = false}) {
   final out = M3uPlaylist();
   final seen = <String, int>{};
   String unique(String base) {
@@ -74,9 +82,11 @@ M3uPlaylist parseM3u(String text) {
     return n == 1 ? base : '$base.$n';
   }
 
-  // La prima categoria di ogni serie: la stessa in un'altra (di solito un'altra
-  // lingua o qualità) è una serie a sé, se no ogni episodio compare due volte.
-  final firstGroup = <String, String>{};
+  String forId(String name) =>
+      wasLatin1 ? utf8.decode(latin1.encode(name), allowMalformed: true) : name;
+
+  // Le puntate per serie e categoria, nell'ordine del file.
+  final parts = <(String, String), _Part>{};
   final headers = <String>[];
   String? info;
   for (final raw in const LineSplitter().convert(text)) {
@@ -106,7 +116,7 @@ M3uPlaylist parseM3u(String text) {
       // ⚠️ Per l'id conta solo `tvg-id` scritto così, riempitivi compresi: è come
       // sono stati salvati i preferiti.
       final tvgId = written['tvg-id'] ?? '';
-      final id = unique(tvgId.isNotEmpty ? tvgId : 'm3u_ch_${stableHash(name)}');
+      final id = unique(forId(tvgId.isNotEmpty ? tvgId : 'm3u_ch_${stableHash(forId(name))}'));
       final guide = attr('tvg-id');
       out.urls[id] = url;
       out.channels.add(Channel(
@@ -122,25 +132,14 @@ M3uPlaylist parseM3u(String text) {
     final episode = _season.firstMatch(name) ?? _cross.firstMatch(name);
     final show = episode?.group(1)!.trim() ?? '';
     if (episode != null && show.isNotEmpty) {
-      final key = show.toLowerCase();
-      final first = firstGroup.putIfAbsent(key, () => group);
-      final seriesId = 'm3u_ser_${stableHash(first == group ? key : '$key|$group')}';
+      final key = forId(show).toLowerCase();
       final season = int.parse(episode[2]!);
       final number = int.parse(episode[3]!);
       final id = unique('m3u_ep_${stableHash('$key|$season|$number')}');
       out.urls[id] = url;
-      final detail = out.series.putIfAbsent(seriesId, () {
-        out.seriesItems.add(SeriesItem(
-            seriesId: seriesId, name: show, categoryId: group, coverUrl: logo));
-        return SeriesDetail(
-            seriesId: seriesId,
-            name: show,
-            categoryId: group,
-            coverUrl: logo,
-            episodesBySeason: {});
-      });
+      final part = parts[(key, group)] ??= (name: show, coverUrl: logo, episodes: []);
       final title = episode[4]!.replaceFirst(RegExp(r'^[\s._\-|:]+'), '').trim();
-      (detail.episodesBySeason[season] ??= []).add(Episode(
+      part.episodes.add(Episode(
         id: id,
         title: title.isEmpty ? 'Episodio $number' : title,
         episodeNum: number,
@@ -151,7 +150,7 @@ M3uPlaylist parseM3u(String text) {
       continue;
     }
 
-    final id = unique('m3u_vod_${stableHash(name.toLowerCase())}');
+    final id = unique('m3u_vod_${stableHash(forId(name).toLowerCase())}');
     out.urls[id] = url;
     out.movies.add(VodItem(
       streamId: id,
@@ -161,12 +160,49 @@ M3uPlaylist parseM3u(String text) {
       containerExtension: extensionOfUrl(line),
     ));
   }
+  _addSeries(out, parts);
   for (final detail in out.series.values) {
     for (final episodes in detail.episodesBySeason.values) {
       episodes.sort((a, b) => a.episodeNum.compareTo(b.episodeNum));
     }
   }
   return out;
+}
+
+/// Le puntate di una serie che stanno nella stessa categoria.
+typedef _Part = ({String name, String? coverUrl, List<Episode> episodes});
+
+/// La stessa serie in più categorie: se le puntate sono in gran parte le stesse
+/// è un'altra lingua o qualità, e una serie a sé (se no ognuna comparirebbe due
+/// volte); altrimenti è una sola, divisa per stagioni o con le ultime puntate in
+/// «Novità».
+void _addSeries(M3uPlaylist out, Map<(String, String), _Part> parts) {
+  final firsts = <String, (SeriesDetail, Set<(int, int)>)>{};
+  for (final MapEntry(key: (key, group), value: part) in parts.entries) {
+    final numbers = {for (final e in part.episodes) (e.season, e.episodeNum)};
+    final (first, known) = firsts[key] ?? (null, <(int, int)>{});
+    final id = 'm3u_ser_${stableHash(first == null ? key : '$key|$group')}';
+    final same = numbers.intersection(known).length * 2;
+    var detail = first;
+    if (detail == null || same >= max(numbers.length, known.length)) {
+      detail = SeriesDetail(
+          seriesId: id,
+          name: part.name,
+          categoryId: group,
+          coverUrl: part.coverUrl,
+          episodesBySeason: {});
+      out.seriesItems.add(SeriesItem(
+          seriesId: id, name: part.name, categoryId: group, coverUrl: part.coverUrl));
+    }
+    // Anche se qui è finita nella prima: domani potrebbe non esserlo, o ieri non
+    // lo era, e un preferito salvato deve aprirsi lo stesso.
+    out.series[id] = detail;
+    if (first == null) firsts[key] = (detail, known);
+    if (first == null || identical(detail, first)) known.addAll(numbers);
+    for (final e in part.episodes) {
+      (detail.episodesBySeason[e.season] ??= []).add(e);
+    }
+  }
 }
 
 /// Tutto ciò che segue la virgola che chiude gli attributi: il nome può

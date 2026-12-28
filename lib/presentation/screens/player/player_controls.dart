@@ -150,7 +150,7 @@ class PlayerTopBar extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Text(
-                  'LIVE',
+                  'DIRETTA',
                   style: TextStyle(
                     color: Colors.black,
                     fontSize: 11,
@@ -696,9 +696,9 @@ class PlayerControlsPanel extends StatelessWidget {
           _ => onSelectSubtitle?.call(v),
         },
         entries: [
-          const GlassDropdownEntry(value: _off, label: 'Sottotitoli off'),
+          const GlassDropdownEntry(value: _off, label: 'Senza sottotitoli'),
           if (subtitleTracks.isEmpty)
-            const GlassDropdownEntry(value: _on, label: 'Sottotitoli on')
+            const GlassDropdownEntry(value: _on, label: 'Con i sottotitoli')
           else
             for (final (i, label) in trackLabels(subtitleTracks).indexed)
               GlassDropdownEntry(value: subtitleTracks[i].id, label: label),

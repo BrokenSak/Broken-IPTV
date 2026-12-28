@@ -91,6 +91,30 @@ void main() {
         reason: 'i preferiti salvati devono restare validi');
   });
 
+  test('una serie divisa per stagioni, o con le ultime in «Novità», resta una', () {
+    String season(int n, String group, {int episodes = 8}) => [
+          for (var i = 1; i <= episodes; i++)
+            _entry('La casa S0${n}E0$i', 'http://h/$group/$n-$i.mkv',
+                attrs: 'group-title="$group"'),
+        ].join();
+    final p = parseM3u('${_entry('La casa S02E08', 'http://h/n.mkv', attrs: 'group-title="Novità"')}'
+        '${season(1, 'Stagione 1')}${season(2, 'Stagione 2')}${season(1, 'Inglese')}');
+    final [all, english] = p.seriesItems;
+    expect(all.categoryId, 'Novità');
+    expect(p.series[all.seriesId]!.episodesBySeason.map((s, e) => MapEntry(s, e.length)),
+        {1: 8, 2: 9});
+    expect(english.categoryId, 'Inglese');
+    expect(p.series[english.seriesId]!.episodesBySeason[1], hasLength(8));
+  });
+
+  test('le serie restano nell\'ordine del file, anche quelle in due categorie', () {
+    String one(String name, String group) =>
+        _entry('$name S01E01', 'http://h/$group/$name.mkv', attrs: 'group-title="$group"');
+    final p = parseM3u('${one('Prima', 'A')}${one('Seconda', 'B')}${one('Prima', 'C')}');
+    expect(p.seriesItems.map((s) => '${s.name} ${s.categoryId}'),
+        ['Prima A', 'Seconda B', 'Prima C']);
+  });
+
   test('intestazioni chieste dal server: nell\'indirizzo o in una riga a parte', () {
     final p = parseM3u('${_entry('Uno', 'http://h/1.ts|User-Agent=App%201&Referer=http://r/')}'
         '#EXTINF:-1,Due\n'
@@ -121,6 +145,9 @@ void main() {
     final text = _entry('Perché no', 'http://h/1.mkv');
     expect(parseM3uBytes(latin1.encode(text)).movies.single.name, 'Perché no');
     expect(parseM3uBytes(utf8.encode(text)).movies.single.name, 'Perché no');
+    expect(parseM3uBytes(latin1.encode(text)).movies.single.streamId,
+        parseM3u(_entry('Perch\uFFFD no', 'http://h/1.mkv')).movies.single.streamId,
+        reason: 'gli id salvati con la 1.18 venivano dal nome con l\'accento rotto');
     expect(() => parseM3uBytes(utf8.encode('<html>Errore</html>')), throwsException);
   });
 

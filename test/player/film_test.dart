@@ -63,6 +63,33 @@ void main() {
       expect(_saved('2'), inInclusiveRange(61000, 65500));
     });
 
+    testWidgets('al posto del film arriva un avviso di pochi secondi: il punto resta, e '
+        'appena il server si libera si riparte da lì', (t) async {
+      writeMkv('${dir.path}/avviso.mkv', declared: 600, actual: 65);
+      await _leftAt('8', 61, 600);
+      await openPlayer(
+          t, PlayerScreen(streamUrl: panel.url('avviso.mkv'), vodId: '8', resumeMs: 61000));
+      expect(await until(t, () => shows('Riconnessione'), 10), isTrue);
+      writeMkv('${dir.path}/avviso.mkv', declared: 15);
+      expect(await until(t, () => shows('tentativo 3'), 15), isTrue, reason: shownText(t));
+      expect(_saved('8'), inInclusiveRange(61000, 65500));
+
+      writeMkv('${dir.path}/avviso.mkv', declared: 600);
+      expect(await until(t, () => engineTime > 67, 15), isTrue, reason: '$engineTime');
+      expect(engineTime, lessThan(70));
+      await closePlayer(t);
+      expect(_saved('8'), inInclusiveRange(66000, 71000));
+    });
+
+    testWidgets('un avviso visto dall\'inizio non si ripete e non si salva', (t) async {
+      writeMkv('${dir.path}/avviso.mkv', declared: 4);
+      await _leftAt('9', 2400, 6000);
+      await openPlayer(t, PlayerScreen(streamUrl: panel.url('avviso.mkv'), vodId: '9'));
+      expect(await until(t, () => shows('non risponde'), 10), isTrue, reason: shownText(t));
+      await closePlayer(t);
+      expect(_saved('9'), 2400000);
+    });
+
     testWidgets('server che non permette di partire da metà: lo dice, non si '
         'ricollega all\'infinito e non perde il punto', (t) async {
       panel.seekable = false;

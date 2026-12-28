@@ -10,6 +10,7 @@ import 'package:broken_iptv/data/repositories/favorites_repository.dart';
 import 'package:broken_iptv/data/repositories/sync_repository.dart';
 import 'package:broken_iptv/data/repositories/watch_progress_repository.dart';
 import 'package:broken_iptv/data/services/sync_merge.dart';
+import 'package:broken_iptv/data/services/synced_settings.dart';
 import 'package:broken_iptv/state/adult_lock_provider.dart';
 import 'package:broken_iptv/state/favorites_providers.dart';
 import 'package:broken_iptv/state/player_settings_providers.dart';
@@ -190,6 +191,57 @@ void main() {
       ];
       expect(sulServer, contains('nuova'), reason: 'rimaste solo: $sulServer');
     });
+  });
+
+  test('abbonamento cambiato, poi riaggiunto quello di prima: sono due', () async {
+    final tel = await Dispositivo.nuovo('telefono', server);
+    await tel.scrivi('uno', user: 'mario');
+    await tel.collega();
+    await attimo();
+    await tel.scrivi('uno', user: 'luigi');
+    await tel.sincronizza();
+    await attimo();
+    await tel.scrivi('due', user: 'mario');
+    await tel.sincronizza();
+
+    final tv = await Dispositivo.nuovo('tv', server);
+    await tv.collega();
+    expect(tv.playlist.map((p) => p.username).toSet(), {'mario', 'luigi'});
+
+    await attimo();
+    await tel.elimina('uno');
+    await tel.sincronizza();
+    expect(tel.playlist.single.username, 'mario');
+    await tv.sincronizza();
+    expect(tv.playlist.single.username, 'mario');
+  });
+
+  test('PIN diversi di prima della 1.19: ognuno tiene il suo, finché non lo cambia', () async {
+    Future<Dispositivo> conPin(String nome, String pin) async {
+      final d = await Dispositivo.nuovo(nome, server);
+      await d.scrivi('casa');
+      d.app.read(adultLockProvider.notifier).setPin(pin);
+      await d.prefs.delete('sync_at:${SyncedSettings.adultPin}');
+      await d.collega();
+      return d;
+    }
+
+    bool apre(Dispositivo d, String pin) {
+      d.prendi();
+      return d.app.read(adultLockProvider.notifier).check(pin);
+    }
+
+    final tel = await conPin('telefono', '1234');
+    final tv = await conPin('tv', '5678');
+    await tel.sincronizza();
+    await tv.sincronizza();
+    expect(apre(tel, '1234') && apre(tv, '5678'), isTrue);
+
+    tel.prendi();
+    tel.app.read(adultLockProvider.notifier).setPin('9999');
+    await tel.sincronizza();
+    await tv.sincronizza();
+    expect(apre(tv, '9999'), isTrue);
   });
 
   group('orologi sfasati (l\'altro dispositivo è avanti di un\'ora)', () {

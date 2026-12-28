@@ -23,9 +23,10 @@ final updateCheckProvider = FutureProvider<UpdateInfo?>((ref) async {
 
   final info = await PackageInfo.fromPlatform();
   final build = int.tryParse(info.buildNumber) ?? 0;
-  final update = await ref.read(updateServiceProvider).check(build);
+  final service = ref.read(updateServiceProvider);
+  final known = await service.check(build);
   // Installato (o ritirato): quello scaricato sono decine di MB che non servono.
-  if (update == null) {
+  if (known && service.latest == null) {
     try {
       final file = await _updateFile();
       if (await file.exists()) await file.delete();
@@ -33,7 +34,7 @@ final updateCheckProvider = FutureProvider<UpdateInfo?>((ref) async {
       // Lo sta ancora usando l'installatore: sarà per il prossimo avvio.
     }
   }
-  return update;
+  return service.latest;
 });
 
 Future<File> _updateFile() async {

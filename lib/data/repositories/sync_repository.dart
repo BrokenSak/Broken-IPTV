@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/stable_hash.dart';
 import '../models/xtream_profile.dart';
+import '../services/catalog_cache.dart';
 import '../services/playlist_scope.dart';
 import '../services/secure_credentials_service.dart';
 import '../services/storage_service.dart';
@@ -65,6 +66,14 @@ class SyncRepository {
     return stableHash('${PlaylistScope.of(p)}|$where|$password');
   }
 
+  /// La chiave è già di una playlist nata dagli stessi dati e poi cambiata.
+  bool _taken(String key, XtreamProfile p, String password) =>
+      StorageService.profilesBox.values.map(XtreamProfile.fromMap).any((other) {
+        if (other.id == p.id || other.syncKey != key) return false;
+        final theirs = other.isM3u ? '' : _credentials.localPassword(other.id);
+        return theirs != null && _newKey(other, theirs) != _newKey(p, password);
+      });
+
   Map<String, XtreamProfile> _localPlaylists([SyncBlob? remote]) {
     final out = <String, XtreamProfile>{};
     for (final row in StorageService.profilesBox.values.toList()) {
@@ -72,7 +81,10 @@ class SyncRepository {
       if (p.syncKey == null) {
         final password = p.isM3u ? '' : _credentials.localPassword(p.id);
         if (password == null) continue;
-        final key = _newKey(p, password);
+        var key = _newKey(p, password);
+        while (_taken(key, p, password)) {
+          key = stableHash('$key+');
+        }
         // Riscritta dopo averla tolta da qui: deve restare, anche se l'altro
         // dispositivo ha l'orologio avanti.
         final gone = SyncTombstones.at(SyncTombstones.playlists, key) ?? -1;
@@ -187,6 +199,8 @@ class SyncRepository {
         if (local == null) continue;
         await StorageService.profilesBox.delete(local.id);
         await _credentials.deletePassword(local.id);
+        // Una lista M3U ha dentro utente e password a ogni riga.
+        await CatalogCache.of(local.id).clear();
         applied.playlists = true;
         continue;
       }
@@ -233,6 +247,9 @@ class SyncRepository {
       }
       if (entry.deleted) liveTombstones.add(key);
       if (mine != null && sameSyncEntry(mine, entry)) continue;
+      // Due PIN messi quando ancora non si sincronizzavano: nessuno dei due è
+      // più nuovo, e cambiarlo di nascosto chiuderebbe fuori chi lo usa.
+      if (key == SyncedSettings.adultPin && mine != null && entry.updatedAt == 0) continue;
       if (entry.deleted) {
         await SyncedSettings.remove(key, atMs: entry.updatedAt);
       } else {

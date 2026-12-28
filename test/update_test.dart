@@ -138,26 +138,43 @@ void main() {
       // update" forever — the 1.2.0 updater never fired once. The pure
       // updateFromJson tests above all passed while it was broken, which is
       // why this one has to go through check().
-      final info = await serviceReturning(body, contentType: 'text/plain; charset=utf-8')
-          .check(1);
-      expect(info, isNotNull);
-      expect(info!.build, 9);
+      final service = serviceReturning(body, contentType: 'text/plain; charset=utf-8');
+      expect(await service.check(1), isTrue);
+      expect(service.latest?.build, 9);
     });
 
     test('parses it when served as application/json too', () async {
-      final info = await serviceReturning(body, contentType: 'application/json').check(1);
-      expect(info?.build, 9);
+      final service = serviceReturning(body, contentType: 'application/json');
+      expect(await service.check(1), isTrue);
+      expect(service.latest?.build, 9);
     });
 
     test('no update when the published build is not newer', () async {
-      expect(await serviceReturning(body, contentType: 'text/plain').check(9), isNull);
+      final service = serviceReturning(body, contentType: 'text/plain');
+      expect(await service.check(9), isTrue);
+      expect(service.latest, isNull);
     });
 
     test('garbage or an empty body never throws', () async {
-      expect(await serviceReturning('<html>404</html>', contentType: 'text/html').check(1),
-          isNull);
-      expect(await serviceReturning('', contentType: 'text/plain').check(1), isNull);
-      expect(await serviceReturning('[1,2,3]', contentType: 'text/plain').check(1), isNull);
+      for (final junk in ['<html>404</html>', '', '[1,2,3]']) {
+        final service = serviceReturning(junk, contentType: 'text/plain');
+        expect(await service.check(1), isFalse, reason: junk);
+        expect(service.latest, isNull);
+      }
+    });
+
+    test('senza rete la novità già trovata resta', () async {
+      var online = true;
+      final service = UpdateService(
+        dio: Dio()
+          ..httpClientAdapter = _FakeAdapter((_) => online
+              ? ResponseBody.fromString(body, 200)
+              : throw const SocketException('niente rete')),
+      );
+      expect(await service.check(1), isTrue);
+      online = false;
+      expect(await service.check(1), isFalse);
+      expect(service.latest?.build, 9);
     });
   });
 }

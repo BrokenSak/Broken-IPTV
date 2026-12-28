@@ -25,7 +25,7 @@ String messageForDioError(DioException e) {
     case DioExceptionType.connectionTimeout:
     case DioExceptionType.sendTimeout:
     case DioExceptionType.receiveTimeout:
-      return 'Timeout: il server non ha risposto in tempo.';
+      return 'Il server non ha risposto in tempo.';
     case DioExceptionType.connectionError:
       // Surface the underlying reason: on Android the same panel can fail for
       // DNS/refused/TLS reasons that a generic message would hide, making it
@@ -58,9 +58,9 @@ String describeConnectionError(DioException e) {
       lower.contains('nodename') ||
       lower.contains('no address associated') ||
       lower.contains('name or service not known')) {
-    hint = 'Host non risolto (DNS): link errato o rete senza DNS.';
+    hint = 'Indirizzo non trovato (DNS): link errato o rete senza DNS.';
   } else if (lower.contains('connection refused')) {
-    hint = 'Connessione rifiutata: porta chiusa o host/porta errati.';
+    hint = 'Connessione rifiutata: porta chiusa, o indirizzo e porta errati.';
   } else if (lower.contains('network is unreachable') ||
       lower.contains('no route to host')) {
     hint = 'Rete non raggiungibile da questo dispositivo.';
