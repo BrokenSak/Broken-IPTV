@@ -113,13 +113,20 @@ class SeriesDetail {
 
   /// L'episodio dopo [episodeId], anche nella stagione seguente; null se era
   /// l'ultimo.
+  ///
+  /// ⚠️ In una lista M3U la stessa puntata può esserci più volte, e le copie
+  /// hanno lo stesso id con «.2», «.3» in fondo: non sono la puntata dopo.
   Episode? after(String? episodeId) {
+    if (episodeId == null) return null;
     final ordered = [
       for (final season in episodesBySeason.keys.toList()..sort())
         ...episodesBySeason[season]!,
     ];
-    final index = ordered.indexWhere((e) => e.id == episodeId);
-    return index < 0 ? null : ordered.elementAtOrNull(index + 1);
+    bool isCopy(Episode e) => e.id.split('.').first == episodeId.split('.').first;
+    var index = ordered.indexWhere((e) => e.id == episodeId);
+    // Guardata con la 1.18: la copia ora può stare in una serie a sé.
+    if (index < 0) index = ordered.indexWhere(isCopy);
+    return index < 0 ? null : ordered.skip(index + 1).where((e) => !isCopy(e)).firstOrNull;
   }
 
   factory SeriesDetail.fromJson(String seriesId, Map<String, dynamic> json) {

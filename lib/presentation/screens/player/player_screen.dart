@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -544,7 +545,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (_reconnecting) setState(() => _reconnecting = false);
     if (_openedAtMs < kMinResumeMs || _isNotice) return;
     if (ms < 5000) {
-      _keepPointMs = _openedAtMs;
+      // Dopo una caduta si riapre da più indietro: vale sempre il punto vero.
+      _keepPointMs = max(_keepPointMs, _openedAtMs);
       _say('Questo video non si può riprendere da metà: riparte dall\'inizio.');
     } else if (_offerRestart) {
       _flashRestart();
@@ -783,6 +785,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (_isLive || (!_isVod && !_isSeries)) return;
     final dur = (watched ? _shownDuration : _duration).inMilliseconds;
     if (dur <= 0 || _isNotice) return;
+    // Mai aperto prima e dura pochi secondi: non è il video, è un avviso del
+    // server. Salvato, risulterebbe visto.
+    if (dur < 60000 && _stored == null) return;
     final pos = watched || _ended ? dur : _pointMs;
     if (pos < _keepPointMs) return;
     // Throttle to roughly one write every 5 seconds.

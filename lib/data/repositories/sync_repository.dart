@@ -63,7 +63,9 @@ class SyncRepository {
   static String _newKey(XtreamProfile p, String password) {
     final uri = Uri.tryParse(p.host);
     final where = p.isM3u ? p.m3uUrl!.trim() : '${uri?.host}:${uri?.port}';
-    return stableHash('${PlaylistScope.of(p)}|$where|$password');
+    // L'ambito non basta a dire l'utente: cambiandolo resta quello di prima.
+    return stableHash(
+        '${PlaylistScope.of(p)}|${p.username.trim().toLowerCase()}|$where|$password');
   }
 
   /// La chiave è già di una playlist nata dagli stessi dati e poi cambiata.

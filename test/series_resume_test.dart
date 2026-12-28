@@ -59,6 +59,19 @@ void main() {
     expect(_series.after(null), isNull);
   });
 
+  test('in una lista M3U le copie di una puntata non sono la puntata dopo', () {
+    Episode ep(String id, int n) => Episode(
+        id: id, title: 'Puntata $n', episodeNum: n, season: 1, containerExtension: 'mkv');
+    final s = SeriesDetail(seriesId: 's', name: 'Serie', episodesBySeason: {
+      1: [ep('m3u_ep_a', 7), ep('m3u_ep_a.2', 7), ep('m3u_ep_b', 8), ep('m3u_ep_b.2', 8)],
+    });
+    expect(s.after('m3u_ep_a')?.id, 'm3u_ep_b');
+    expect(s.after('m3u_ep_a.2')?.id, 'm3u_ep_b');
+    expect(s.after('m3u_ep_b'), isNull);
+    // Guardata con la 1.18, e ora in un'altra serie.
+    expect(s.after('m3u_ep_a.3')?.id, 'm3u_ep_b');
+  });
+
   Future<Uri> tapOn(WidgetTester tester, WatchProgress p, {bool panelDown = false}) async {
     Uri? opened;
     await tester.pumpWidget(const SizedBox());

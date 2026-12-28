@@ -92,7 +92,7 @@ installer() {
 
 msg() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
-versione_apk() { "$AAPT" dump badging "$1" 2>/dev/null | head -1; }
+versione_apk() { "$AAPT" dump badging "$1" 2>/dev/null | sed -n 1p; }
 
 # ⚠️ Con un'altra firma Android rifiuta l'aggiornamento su tutti i dispositivi.
 firma_giusta() {

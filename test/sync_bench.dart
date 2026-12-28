@@ -183,10 +183,20 @@ class Dispositivo {
     String name = 'Casa',
   }) async {
     prendi();
+    // Come fa il modulo: stesso server o stesso utente, stesso ambito.
+    final row = StorageService.profilesBox.get(id);
+    final existing = row == null ? null : XtreamProfile.fromMap(row);
+    final same = existing != null && (existing.host == host || existing.username == user);
     await app
         .read(profilesProvider.notifier)
         .upsert(
-          XtreamProfile(id: id, name: name, host: host, username: user),
+          XtreamProfile(
+            id: id,
+            name: name,
+            host: host,
+            username: user,
+            scope: same ? PlaylistScope.of(existing) : null,
+          ),
           password: password,
         );
     // Il modulo la mette anche in uso.

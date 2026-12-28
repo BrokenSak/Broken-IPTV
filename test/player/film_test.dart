@@ -90,18 +90,36 @@ void main() {
       expect(_saved('9'), 2400000);
     });
 
+    testWidgets('un avviso su un titolo mai aperto non lo fa risultare visto', (t) async {
+      writeMkv('${dir.path}/avviso.mkv', declared: 4);
+      await openPlayer(t, PlayerScreen(streamUrl: panel.url('avviso.mkv'), vodId: '10'));
+      expect(await until(t, () => engineTime > 2, 8), isTrue);
+      expect(
+          await until(
+              t, () => find.byIcon(Icons.play_circle_filled).evaluate().isNotEmpty, 10),
+          isTrue,
+          reason: shownText(t));
+      await closePlayer(t);
+      expect(_saved('10'), isNull);
+    });
+
     testWidgets('server che non permette di partire da metà: lo dice, non si '
-        'ricollega all\'infinito e non perde il punto', (t) async {
+        'ricollega all\'infinito e non perde il punto, nemmeno dopo una caduta', (t) async {
       panel.seekable = false;
-      writeMkv('${dir.path}/intero.mkv', declared: 600);
+      writeMkv('${dir.path}/intero.mkv', declared: 600, actual: 11);
       await _leftAt('3', 400, 600);
       await openPlayer(
           t, PlayerScreen(streamUrl: panel.url('intero.mkv'), vodId: '3', resumeMs: 400000));
       expect(await until(t, () => shows('non si può riprendere da metà'), 8), isTrue,
           reason: shownText(t));
-      await wait(t, 12);
-      expect(panel.requests.length, lessThanOrEqualTo(2));
-      expect(engineTime, greaterThan(8));
+      expect(await until(t, () => shows('Riconnessione'), 14), isTrue, reason: shownText(t));
+      expect(_saved('3'), 400000);
+
+      // Di nuovo dall'inizio, fin oltre il punto della caduta.
+      writeMkv('${dir.path}/intero.mkv', declared: 600);
+      expect(await until(t, () => engineTime > 0 && engineTime < 8, 8), isTrue);
+      expect(await until(t, () => engineTime > 13, 15), isTrue, reason: '$engineTime');
+      expect(panel.requests.length, lessThanOrEqualTo(4));
       await closePlayer(t);
       expect(_saved('3'), 400000);
     });
@@ -124,10 +142,10 @@ void main() {
     });
 
     testWidgets('finito: risulta visto, e Play lo fa ricominciare', (t) async {
-      writeMkv('${dir.path}/corto.mkv', declared: 40);
+      writeMkv('${dir.path}/corto.mkv', declared: 90);
       await openPlayer(
-          t, PlayerScreen(streamUrl: panel.url('corto.mkv'), vodId: '5', resumeMs: 37000));
-      expect(await until(t, () => (_saved('5') ?? 0) > 39000, 10), isTrue);
+          t, PlayerScreen(streamUrl: panel.url('corto.mkv'), vodId: '5', resumeMs: 87000));
+      expect(await until(t, () => (_saved('5') ?? 0) > 89000, 10), isTrue);
       expect(shows('Riconnessione'), isFalse);
 
       await t.tap(find.byIcon(Icons.play_circle_filled));
