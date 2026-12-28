@@ -70,7 +70,7 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 ### ⚙️ Player
 - Motore `media_kit` (libmpv): scelta della lingua di audio e sottotitoli, rapporto d'aspetto, velocità e salti configurabili
 - Riconnessione automatica, anche quando il server si blocca, e passaggio automatico da `.ts` a `.m3u8`
-- Pannello account (scadenza, connessioni, server) e prova della velocità integrata
+- Riquadro account (stato, scadenza, connessioni) e prova della velocità integrata
 
 ## Stack
 

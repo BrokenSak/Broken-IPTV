@@ -237,6 +237,15 @@ JS
 Promossa dalla beta senza ricostruire: il binario e' lo stesso provato." -- version.json
   git push origin main
 
+  # La pagina dei download: nessuno la riscriveva, ed era ferma alla 1.8.1. A
+  # questo punto la versione è già di tutti: se va storto lo si dice e basta.
+  gh release edit "$REPO_TAG_STABILE" --title "Broken IPTV $versione" --notes "$note
+
+- **Android e Fire TV**: \`BrokenIPTV.apk\`
+- **Windows**: \`BrokenIPTV.exe\`
+- **Windows senza installare**: \`BrokenIPTVPortatile.zip\`" >/dev/null \
+    || echo "ATTENZIONE: la descrizione della pagina dei download e' rimasta quella vecchia."
+
   echo
   echo "Pubblicata. Gli altri dispositivi la vedranno al prossimo avvio."
 }
