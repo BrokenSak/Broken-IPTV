@@ -7,6 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+/// La portatile esiste solo per Windows: altrove `Portable.init` non fa niente
+/// (GitHub esegue le prove su Linux).
+final soloWindows = Platform.isWindows ? false : 'la portatile esiste solo per Windows';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final sep = Platform.pathSeparator;
@@ -45,7 +49,7 @@ void main() {
     expect((await getApplicationDocumentsDirectory()).path, data);
     expect((await getTemporaryDirectory()).path, '$data${sep}temp');
     expect((await getApplicationCacheDirectory()).path, '$data${sep}temp');
-  });
+  }, skip: soloWindows);
 
   test('se non si può scrivere lo dice, non ripiega sui dati installati', () async {
     segnale();
@@ -53,7 +57,7 @@ void main() {
     File('${folder.path}${sep}dati').writeAsStringSync('');
     await expectLater(Portable.init(executable: exe), throwsA(isA<FileSystemException>()));
     expect(Portable.active, isFalse);
-  });
+  }, skip: soloWindows);
 
   test('uno scaricamento segue la chiavetta che cambia lettera', () {
     expect(
@@ -71,5 +75,5 @@ void main() {
     expect(await service.getPassword('p'), 'segreta');
     expect(File('${folder.path}${sep}dati${sep}credentials.hive').existsSync(), isTrue);
     await StorageService.profilesBox.close();
-  });
+  }, skip: soloWindows);
 }
