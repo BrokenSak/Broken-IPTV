@@ -21,12 +21,12 @@ class ProfileRepository {
   String newId() => _uuid.v4();
 
   Future<void> save(XtreamProfile profile, {String? password}) async {
-    final saved = StorageService.profilesBox.get(profile.id);
+    final key = StorageService.profilesBox.get(profile.id)?['syncKey'] as String?;
     final scoped = profile.copyWith(
       scope: PlaylistScope.of(profile),
       // Il modulo costruisce il profilo da capo e non la conosce.
-      syncKey: saved?['syncKey'] as String?,
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      syncKey: key,
+      updatedAt: _stamp(profile.id, key),
     );
     await StorageService.profilesBox.put(profile.id, scoped.toMap());
     if (password != null && password.isNotEmpty) {
@@ -37,11 +37,14 @@ class ProfileRepository {
   Future<void> delete(String id) async {
     final key = StorageService.profilesBox.get(id)?['syncKey'] as String?;
     if (key != null && SyncTombstones.syncing) {
-      SyncTombstones.mark(SyncTombstones.playlists, key);
+      SyncTombstones.mark(SyncTombstones.playlists, key, _stamp(id, key));
     }
     await StorageService.profilesBox.delete(id);
     await _credentials.deletePassword(id);
   }
+
+  static int _stamp(String id, String? key) => SyncTombstones.stamp(
+      SyncTombstones.playlists, key ?? '', StorageService.profilesBox.get(id)?['updatedAt']);
 
   Future<String?> getPassword(String id) => _credentials.getPassword(id);
 }

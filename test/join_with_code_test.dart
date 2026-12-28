@@ -13,9 +13,20 @@ import 'package:broken_iptv/state/update_providers.dart';
 
 import 'profile_flow_test.dart' show FakeSecureCredentialsService;
 
-class _Vuoto extends SyncService {
+class _Server extends SyncService {
+  Map<String, dynamic>? blob;
+  bool offline = false;
+  int pushes = 0;
+
   @override
-  Future<SyncSnapshot?> fetch({required String endpoint, required String code}) async => null;
+  Future<SyncSnapshot?> fetch({
+    required String endpoint,
+    required String code,
+    String? known,
+  }) async {
+    if (offline) throw const SocketException('niente rete');
+    return blob == null ? null : SyncSnapshot(blob: blob!, etag: '"1"');
+  }
 
   @override
   Future<void> push({
@@ -23,7 +34,7 @@ class _Vuoto extends SyncService {
     required String code,
     required Map<String, dynamic> blob,
     required String? etag,
-  }) async {}
+  }) async => pushes++;
 }
 
 void main() {
@@ -32,26 +43,46 @@ void main() {
     await StorageService.init(testPath: dir.path);
   });
 
-  testWidgets('codice sbagliato: lo dice e non resta collegato al vuoto', (tester) async {
-    final container = ProviderContainer(overrides: [
-      secureCredentialsServiceProvider.overrideWithValue(FakeSecureCredentialsService()),
-      syncServiceProvider.overrideWithValue(_Vuoto()),
-      updateCheckProvider.overrideWith((ref) async => null),
-    ]);
-    addTearDown(container.dispose);
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: const MaterialApp(home: ProfilesScreen()),
-    ));
-    await tester.pumpAndSettle();
+  // Cosa trova chi scrive il codice, cosa legge.
+  for (final (caso, prepara, testo) in [
+    ('sbagliato di una lettera', (_Server s) {}, 'Nessun dispositivo usa questo codice'),
+    ('senza rete', (_Server s) => s.offline = true, 'Non riesco a collegarmi'),
+    (
+      'giusto ma senza playlist',
+      (_Server s) => s.blob = {'v': 1, 'favorites': <String, dynamic>{}},
+      'ancora nessuna playlist',
+    ),
+  ]) {
+    testWidgets('codice $caso: lo dice e non resta collegato al vuoto', (tester) async {
+      final server = _Server();
+      prepara(server);
+      final container = ProviderContainer(
+        overrides: [
+          secureCredentialsServiceProvider.overrideWithValue(
+            FakeSecureCredentialsService(),
+          ),
+          syncServiceProvider.overrideWithValue(server),
+          updateCheckProvider.overrideWith((ref) async => null),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: ProfilesScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Ho un codice di sincronizzazione'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'abcdefghjklm');
-    await tester.tap(find.text('Collega'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Ho un codice di sincronizzazione'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'abcdefghjklm');
+      await tester.tap(find.text('Collega'));
+      await tester.pumpAndSettle();
 
-    expect(find.textContaining('non c\'è nessuna playlist'), findsOneWidget);
-    expect(container.read(syncProvider).enabled, isFalse);
-  });
+      expect(find.textContaining(testo), findsOneWidget);
+      expect(container.read(syncProvider).enabled, isFalse);
+      if (server.blob == null) expect(server.pushes, 0);
+    });
+  }
 }

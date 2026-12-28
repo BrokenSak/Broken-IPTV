@@ -35,17 +35,18 @@ abstract final class SyncedSettings {
 
   static Future<void> put(String key, Object value, {int? atMs}) async {
     final prefs = StorageService.prefsBox;
+    final at = atMs ?? SyncTombstones.stamp(SyncTombstones.settings, key, updatedAt(key));
     SyncTombstones.clear(SyncTombstones.settings, key);
     // In memoria valgono subito tutte e due: si aspetta solo il disco.
-    await Future.wait([
-      prefs.put(key, value),
-      prefs.put(_atKey(key), atMs ?? DateTime.now().millisecondsSinceEpoch),
-    ]);
+    await Future.wait([prefs.put(key, value), prefs.put(_atKey(key), at)]);
   }
 
   static Future<void> remove(String key, {int? atMs}) async {
     final prefs = StorageService.prefsBox;
-    if (SyncTombstones.syncing) SyncTombstones.mark(SyncTombstones.settings, key, atMs: atMs);
+    if (SyncTombstones.syncing) {
+      SyncTombstones.mark(SyncTombstones.settings, key,
+          atMs ?? SyncTombstones.stamp(SyncTombstones.settings, key, updatedAt(key)));
+    }
     await Future.wait([prefs.delete(key), prefs.delete(_atKey(key))]);
   }
 }

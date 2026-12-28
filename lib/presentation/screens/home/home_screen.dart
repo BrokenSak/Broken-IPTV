@@ -15,6 +15,7 @@ import '../../../state/home_providers.dart';
 import '../../../state/live_providers.dart'
     show expiryDateProvider, liveCategoriesProvider;
 import '../../../state/series_providers.dart' show seriesCategoriesProvider;
+import '../../../state/sync_providers.dart';
 import '../../../state/vod_providers.dart' show vodCategoriesProvider;
 import '../../common/app_dialogs.dart';
 import '../../common/update_banner.dart';
@@ -52,7 +53,14 @@ class HomeScreen extends ConsumerWidget {
           message: 'Vuoi chiudere l\'applicazione?',
           confirmLabel: 'Esci',
         );
-        if (exit) SystemNavigator.pop();
+        if (!exit) return;
+        // Chiusa così l'app muore subito: l'ultima occasione per mandare quello
+        // che hai appena visto è questa.
+        await ref
+            .read(syncProvider.notifier)
+            .syncIfChanged(leaving: true)
+            .timeout(const Duration(seconds: 3), onTimeout: () {});
+        SystemNavigator.pop();
       },
       child: Scaffold(
       appBar: AppBar(

@@ -48,7 +48,10 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
     // re-check below matters just as much on the desktop.
     _lifecycle = AppLifecycleListener(
       onResume: _onResume,
-      onPause: _onPause,
+      // Su Windows la finestra ridotta a icona è "nascosta", mai "in pausa".
+      onHide: () => ref.read(adultLockProvider.notifier).lock(),
+      onPause: () =>
+          unawaited(ref.read(syncProvider.notifier).syncIfChanged(leaving: true)),
     );
     _syncPoll = Timer.periodic(_syncPollInterval, (_) {
       final shown = WidgetsBinding.instance.lifecycleState;
@@ -80,11 +83,11 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
     if (hadAny == hasAny) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final at = appRouter.routerDelegate.currentConfiguration.uri.path;
+      // L'ultima pagina aperta: `uri` si ferma a quella sotto, e chi sta
+      // scrivendo il modulo ne verrebbe buttato fuori.
+      final at = appRouter.routerDelegate.currentConfiguration.last.matchedLocation;
       if (hasAny && at == '/profiles') appRouter.go('/home');
-      if (!hasAny && !at.startsWith('/profiles') && at != '/device-mode') {
-        appRouter.go('/profiles');
-      }
+      if (!hasAny && !worksWithoutPlaylist(at)) appRouter.go('/profiles');
     });
   }
 
@@ -104,10 +107,6 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
     unawaited(ref.read(syncProvider.notifier).syncOnResume());
   }
 
-  void _onPause() {
-    ref.read(adultLockProvider.notifier).lock();
-    unawaited(ref.read(syncProvider.notifier).syncIfChanged());
-  }
 
   @override
   void dispose() {

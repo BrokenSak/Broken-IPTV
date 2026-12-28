@@ -605,6 +605,7 @@ class _SyncSection extends ConsumerWidget {
 
     // "Attiva" vuol dire **funziona**, non "ho un codice salvato".
     final (String title, String detail) = switch (truth) {
+      SyncTruth.spenta when sync.running => ('Mi collego…', 'Un momento.'),
       SyncTruth.spenta => (
           'Non attiva',
           'Le stesse playlist, gli stessi preferiti e impostazioni su ogni '
@@ -627,7 +628,10 @@ class _SyncSection extends ConsumerWidget {
         context: context,
         builder: (_) => const SyncCodeDialog(),
       );
-      if (typed != null && notifier.setCode(typed)) await notifier.syncNow();
+      if (typed == null) return;
+      final problem = await notifier.join(typed);
+      if (problem == null || !context.mounted) return;
+      await showAppMessageDialog(context, title: 'Non collegato', message: problem);
     }
 
     Future<void> turnOff() async {
@@ -701,7 +705,7 @@ class _SyncSection extends ConsumerWidget {
           _ActionRow(
             icon: Icons.dialpad,
             label: 'Ho già un codice',
-            onTap: insertCode,
+            onTap: sync.running ? () {} : insertCode,
           ),
         ] else ...[
           _ActionRow(

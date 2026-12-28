@@ -65,6 +65,16 @@ test('chi scrive su una versione vecchia viene fermato e non cancella niente', a
   assert.equal(got.headers.get('etag'), '"2"');
 });
 
+test('chi ha già quella versione non la riscarica', async () => {
+  await put('QUJD', NEW);
+  const same = await call('GET', `/v2/blob/${ID}`, { headers: { 'if-none-match': 'W/"1"' } });
+  assert.equal(same.status, 304);
+  assert.equal(await same.text(), '');
+  await put('REVG', { 'if-match': '"1"' });
+  const newer = await call('GET', `/v2/blob/${ID}`, { headers: { 'if-none-match': 'W/"1"' } });
+  assert.equal((await newer.json()).data, 'REVG');
+});
+
 test('due primi dispositivi insieme: ne passa uno solo', async () => {
   const results = await Promise.all([put('QUJD', NEW), put('REVG', NEW)]);
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 412]);

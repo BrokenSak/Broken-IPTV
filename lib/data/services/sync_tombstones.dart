@@ -1,3 +1,7 @@
+import 'dart:math';
+
+import 'package:clock/clock.dart';
+
 import 'storage_service.dart';
 
 /// Records *when* something was deleted, so the deletion can travel between
@@ -19,9 +23,18 @@ class SyncTombstones {
 
   static String _key(String section, String key) => '$section:$key';
 
-  static void mark(String section, String key, {int? atMs}) {
-    StorageService.tombstonesBox
-        .put(_key(section, key), atMs ?? DateTime.now().millisecondsSinceEpoch);
+  static void mark(String section, String key, int atMs) {
+    StorageService.tombstonesBox.put(_key(section, key), atMs);
+  }
+
+  /// L'ora da dare a ciò che si cambia qui: adesso, ma sempre dopo l'ultima
+  /// versione conosciuta di quella voce ([stored] è la sua ora).
+  ///
+  /// ⚠️ Vince la modifica più recente: con l'orologio di un altro dispositivo
+  /// avanti di un'ora, per un'ora quello che fai qui verrebbe annullato.
+  static int stamp(String section, String key, Object? stored, {int? now}) {
+    final last = max((stored as num?)?.toInt() ?? 0, at(section, key) ?? 0);
+    return max(now ?? clock.now().millisecondsSinceEpoch, last + 1);
   }
 
   /// The item is back (re-added): drop its tombstone or the next merge would

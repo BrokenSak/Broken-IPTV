@@ -15,10 +15,12 @@ import 'package:broken_iptv/state/sync_providers.dart';
 
 import 'profile_flow_test.dart' show FakeSecureCredentialsService;
 
-/// La sincronizzazione si accende da Impostazioni, senza chiedere a nessuno.
+/// Un server su cui esiste un codice solo.
 class _FermoService extends SyncService {
   @override
-  Future<SyncSnapshot?> fetch({required String endpoint, required String code}) async => null;
+  Future<SyncSnapshot?> fetch(
+          {required String endpoint, required String code, String? known}) async =>
+      code == 'ABCDEFGHJKLM' ? const SyncSnapshot(blob: {}, etag: '"1"') : null;
 
   @override
   Future<void> push({
@@ -90,6 +92,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Servono 12 caratteri'), findsOneWidget);
 
+    // Una lettera sbagliata: è un codice valido, solo di nessuno.
+    await tester.enterText(find.byType(TextFormField), 'abcdefghjkln');
+    await tester.tap(find.text('Collega'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nessun dispositivo usa questo codice'), findsOneWidget);
+    expect(container.read(syncProvider).code, isNull);
+    await tester.tap(find.text('Ho capito'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Ho già un codice'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'abcdefghjklm');
     await tester.tap(find.text('Collega'));
     await tester.pumpAndSettle();

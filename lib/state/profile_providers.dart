@@ -67,7 +67,11 @@ class SelectedProfileIdNotifier extends Notifier<String?> {
     final profiles = ref.watch(profilesProvider);
     final saved = StorageService.prefsBox.get(_prefsKey) as String?;
     if (saved != null && profiles.any((p) => p.id == saved)) return saved;
-    return profiles.isNotEmpty ? profiles.first.id : null;
+    if (profiles.isEmpty) return null;
+    // Arrivata col codice, nessuno l'ha scelta: senza salvarla la prossima che
+    // arriva può scavalcarla (l'ordine degli id è casuale).
+    StorageService.prefsBox.put(_prefsKey, profiles.first.id);
+    return profiles.first.id;
   }
 
   void select(String? id) {

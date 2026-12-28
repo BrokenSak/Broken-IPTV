@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/playback_activity.dart';
@@ -37,6 +38,8 @@ const _kSettle = Duration(seconds: 10);
 /// - [playing] vetoes everything: never compete with a running stream for the
 ///   network. The player calls this again the moment it closes, which is when
 ///   the progress is final anyway.
+/// - [leaving] lifts that veto and [minInterval]: the stream stops with the app,
+///   and there may be no next time.
 /// - [changed] is the write-budget guard: nothing new, no request at all.
 bool shouldAutoSync({
   required bool enabled,
@@ -44,12 +47,13 @@ bool shouldAutoSync({
   required bool playing,
   required Duration? sinceLastAttempt,
   required bool changed,
+  bool leaving = false,
   Duration minInterval = _kMinInterval,
 }) {
-  if (!enabled || running) return false;
+  if (!enabled || running || !changed) return false;
+  if (leaving) return true;
   if (playing) return false;
-  if (sinceLastAttempt != null && sinceLastAttempt < minInterval) return false;
-  return changed;
+  return sinceLastAttempt == null || sinceLastAttempt >= minInterval;
 }
 
 /// Ogni quanto, al massimo, tornare sull'app fa rileggere il server.
@@ -198,6 +202,10 @@ class SyncNotifier extends Notifier<SyncState> {
   DateTime? _lastAutoPush;
   DateTime? _lastRound;
   Timer? _pending;
+  Future<void>? _inFlight;
+
+  /// La versione che stava sul server all'ultimo giro senza niente da inviare.
+  String? _seen;
 
   @override
   SyncState build() {
@@ -234,10 +242,16 @@ class SyncNotifier extends Notifier<SyncState> {
     final code = normalizeSyncCode(raw);
     if (code == null) return false;
     _forget();
-    // ⚠️ Una playlist tolta da qui prima di collegarsi non va tolta agli altri:
-    // chi inserisce un codice vuole ricevere, non cancellare.
-    SyncTombstones.retainOnly(SyncTombstones.playlists, const {});
-    SyncTombstones.retainOnly(SyncTombstones.settings, const {});
+    // ⚠️ Ciò che è stato tolto da qui prima di collegarsi non va tolto agli
+    // altri: chi inserisce un codice vuole ricevere, non cancellare.
+    for (final section in const [
+      SyncTombstones.favorites,
+      SyncTombstones.progress,
+      SyncTombstones.playlists,
+      SyncTombstones.settings,
+    ]) {
+      SyncTombstones.retainOnly(section, const {});
+    }
     StorageService.prefsBox.put(_codeKey, code);
     StorageService.prefsBox.put(_encryptedKey, true);
     state = state.copyWith(
@@ -247,6 +261,33 @@ class SyncNotifier extends Notifier<SyncState> {
       outcome: SyncOutcome.mai,
     );
     return true;
+  }
+
+  /// Si collega a un codice che esiste già; torna cosa dire se non si può.
+  ///
+  /// ⚠️ Un codice sbagliato di una lettera è un codice valido, solo di nessuno:
+  /// senza guardare prima si leggerebbe "Attiva" e non arriverebbe mai niente.
+  Future<String?> join(String raw) async {
+    final code = normalizeSyncCode(raw);
+    if (code == null) return 'Servono 12 caratteri.';
+    state = state.copyWith(running: true);
+    try {
+      final there = await ref
+          .read(syncServiceProvider)
+          .fetch(endpoint: state.endpoint.trim(), code: code);
+      if (there == null) {
+        return 'Nessun dispositivo usa questo codice. Controlla di averlo scritto '
+            'giusto e che l\'app sia aggiornata anche sul dispositivo dove l\'hai letto.';
+      }
+    } catch (_) {
+      return 'Non riesco a collegarmi. Controlla la connessione e riprova.';
+    } finally {
+      if (ref.mounted) state = state.copyWith(running: false);
+    }
+    if (!ref.mounted) return null;
+    setCode(code);
+    await syncNow();
+    return null;
   }
 
   /// A brand-new code for this device to share with the others.
@@ -281,15 +322,17 @@ class SyncNotifier extends Notifier<SyncState> {
     _pending = null;
     _lastAutoPush = null;
     _lastRound = null;
+    _seen = null;
   }
 
   /// Full round trip: read, merge, write back whichever side changed.
   Future<void> syncNow() async {
-    final code = state.code;
-    final endpoint = state.endpoint.trim();
-    if (code == null || endpoint.isEmpty || state.running) return;
+    if (!state.enabled || state.running) return;
+    await (_inFlight = _round(state.endpoint.trim(), state.code!));
+  }
 
-    _lastRound = DateTime.now();
+  Future<void> _round(String endpoint, String code) async {
+    _lastRound = clock.now();
     state = state.copyWith(running: true, clearError: true);
     try {
       final fingerprint = await _roundTrip(endpoint, code);
@@ -298,7 +341,7 @@ class SyncNotifier extends Notifier<SyncState> {
         state = state.copyWith(running: false);
         return;
       }
-      final now = DateTime.now();
+      final now = clock.now();
       StorageService.prefsBox.put(_lastAtKey, now.millisecondsSinceEpoch);
       StorageService.prefsBox.put(_fingerprintKey, fingerprint);
       StorageService.prefsBox.put(_encryptedKey, true);
@@ -331,8 +374,18 @@ class SyncNotifier extends Notifier<SyncState> {
     final service = ref.read(syncServiceProvider);
     bool stale() => !ref.mounted || state.code != code;
 
+    // Il caso di gran lunga più comune, ogni due minuti con l'app aperta: niente
+    // di nuovo né qui né là. Se ne accorge il server, senza rifondere tutto.
+    final pushed = _pushedFingerprint;
+    final known = _seen != null && syncFingerprint(repo.readLocal()) == pushed ? _seen : null;
+
     for (var attempt = 1;; attempt++) {
-      final snapshot = await service.fetch(endpoint: endpoint, code: code);
+      final snapshot = await service.fetch(
+          endpoint: endpoint, code: code, known: attempt == 1 ? known : null);
+      if (attempt == 1 && known != null && snapshot?.etag == known) {
+        return stale() ? null : pushed;
+      }
+      _seen = null;
       var remoteJson = snapshot?.blob;
       if (snapshot == null && StorageService.prefsBox.get(_encryptedKey) != true) {
         final legacy = await service.fetchLegacy(endpoint: endpoint, code: code);
@@ -344,11 +397,11 @@ class SyncNotifier extends Notifier<SyncState> {
 
       // Letto DOPO la rete: nei secondi di attesa puoi aver visto o aggiunto
       // qualcosa, e fondere una copia vecchia lo cancellerebbe.
-      final local = repo.readLocal();
+      final local = repo.readLocal(remote);
       final merged = mergeSyncBlobs(
         local,
         remote,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
+        nowMs: clock.now().millisecondsSinceEpoch,
       );
       final mergedFp = syncFingerprint(merged);
 
@@ -362,11 +415,14 @@ class SyncNotifier extends Notifier<SyncState> {
         if (applied.settings) ref.invalidate(playerSettingsProvider);
         // Solo se è cambiato: rileggerlo richiude gli Adulti in faccia a chi guarda.
         if (applied.pin) ref.invalidate(adultLockProvider);
+        if (applied.favorites) ref.invalidate(favoritesProvider);
+        if (applied.progress) ref.invalidate(watchProgressProvider);
         if (stale()) return null;
-        ref.invalidate(favoritesProvider);
-        ref.invalidate(watchProgressProvider);
       }
-      if (snapshot != null && mergedFp == syncFingerprint(remote)) return mergedFp;
+      if (snapshot != null && mergedFp == syncFingerprint(remote)) {
+        _seen = snapshot.etag;
+        return mergedFp;
+      }
       try {
         await service.push(
           endpoint: endpoint,
@@ -386,31 +442,39 @@ class SyncNotifier extends Notifier<SyncState> {
   /// closed). Skips the network entirely when nothing changed since the last
   /// push — which is the common case, and keeps the free tier's write budget
   /// for real edits.
-  Future<void> syncIfChanged() async {
-    if (!state.enabled) return;
-    final local = ref.read(syncRepositoryProvider).readLocal();
+  ///
+  /// [leaving]: l'app si sta chiudendo o va in secondo piano.
+  Future<void> syncIfChanged({bool leaving = false}) async {
+    if (leaving && state.running) await _inFlight;
+    if (!ref.mounted || !state.enabled) return;
     final last = _lastAutoPush;
-    if (!shouldAutoSync(
-      enabled: state.enabled,
-      running: state.running,
-      playing: PlaybackActivity.active,
-      sinceLastAttempt: last == null ? null : DateTime.now().difference(last),
-      changed: syncFingerprint(local) != _pushedFingerprint,
-    )) {
+    bool go({required bool changed}) => shouldAutoSync(
+          enabled: state.enabled,
+          running: state.running,
+          playing: PlaybackActivity.active,
+          sinceLastAttempt: last == null ? null : clock.now().difference(last),
+          leaving: leaving,
+          changed: changed,
+        );
+    // Prima le domande che non costano niente: l'impronta rilegge tutto.
+    if (!go(changed: true)) {
+      touched();
       return;
     }
-    _lastAutoPush = DateTime.now();
+    final local = ref.read(syncRepositoryProvider).readLocal();
+    if (!go(changed: syncFingerprint(local) != _pushedFingerprint)) return;
+    _lastAutoPush = clock.now();
     await syncNow();
   }
 
   /// Qualcosa è cambiato su questo dispositivo: fra poco si manda, senza
   /// aspettare che l'app vada in secondo piano.
   void touched() {
-    if (!state.enabled || _pending != null) return;
+    if (!state.enabled || _pending != null || PlaybackActivity.active) return;
     final last = _lastAutoPush;
     final free = last == null
         ? Duration.zero
-        : _kMinInterval + const Duration(seconds: 1) - DateTime.now().difference(last);
+        : _kMinInterval + const Duration(seconds: 1) - clock.now().difference(last);
     _pending = Timer(free > _kSettle ? free : _kSettle, () {
       _pending = null;
       unawaited(syncIfChanged());
@@ -425,7 +489,7 @@ class SyncNotifier extends Notifier<SyncState> {
       enabled: state.enabled,
       running: state.running,
       playing: PlaybackActivity.active,
-      sinceLastSync: last == null ? null : DateTime.now().difference(last),
+      sinceLastSync: last == null ? null : clock.now().difference(last),
     )) {
       return;
     }

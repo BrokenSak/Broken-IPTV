@@ -41,6 +41,28 @@ Future<bool> showAppConfirmDialog(
   return ok == true;
 }
 
+/// Qualcosa da leggere, e un solo pulsante per chiudere.
+Future<void> showAppMessageDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+}) =>
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title, style: const TextStyle(color: AppColors.textPrimary)),
+        content: Text(message, style: const TextStyle(color: AppColors.textSecondary)),
+        actions: [
+          AppDialogButton(
+            autofocus: true,
+            bold: true,
+            label: 'Ho capito',
+            onTap: () => Navigator.pop(context),
+          ),
+        ],
+      ),
+    );
+
 /// Pulsante di un dialogo, raggiungibile e **visibile** col telecomando.
 class AppDialogButton extends StatelessWidget {
   const AppDialogButton({

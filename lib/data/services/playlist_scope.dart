@@ -1,6 +1,7 @@
 import '../../core/stable_hash.dart';
 import '../models/xtream_profile.dart';
 import 'storage_service.dart';
+import 'sync_tombstones.dart';
 
 /// Tiene separati preferiti, progressi e download di playlist diverse.
 ///
@@ -66,6 +67,9 @@ abstract final class PlaylistScope {
     final tombstones = StorageService.tombstonesBox;
     for (final k in tombstones.keys.where((k) => !'$k'.contains('|')).toList()) {
       final [section, ...rest] = '$k'.split(':');
+      // Playlist e impostazioni non hanno ambito: cambiando chiave la loro
+      // eliminazione andrebbe persa, e al riavvio tornerebbero.
+      if (section != SyncTombstones.favorites && section != SyncTombstones.progress) continue;
       await tombstones.put('$section:${key(rest.join(':'), scope)}', tombstones.get(k)!);
       await tombstones.delete(k);
     }

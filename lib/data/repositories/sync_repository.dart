@@ -1,3 +1,6 @@
+import 'dart:math';
+
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:uuid/uuid.dart';
 
@@ -12,6 +15,8 @@ import '../services/synced_settings.dart';
 
 /// Cosa ha cambiato qui una sincronizzazione, per rileggere solo quello.
 class SyncApplied {
+  bool favorites = false;
+  bool progress = false;
   bool playlists = false;
 
   /// È cambiato l'indirizzo o l'utente di una playlist: i cataloghi salvati non
@@ -32,7 +37,10 @@ class SyncRepository {
 
   /// Local state as the sync sees it: every stored entry, plus one tombstone
   /// per thing the user deleted here.
-  SyncBlob readLocal() => SyncBlob(
+  ///
+  /// Le playlist nuove prendono la loro chiave solo sapendo cosa c'è di là
+  /// ([remote]): senza, si legge e basta.
+  SyncBlob readLocal([SyncBlob? remote]) => SyncBlob(
         favorites: _readSection(
           StorageService.favoritesBox.toMap(),
           SyncTombstones.all(SyncTombstones.favorites),
@@ -41,7 +49,7 @@ class SyncRepository {
           StorageService.watchProgressBox.toMap(),
           SyncTombstones.all(SyncTombstones.progress),
         ),
-        playlists: _readPlaylists(),
+        playlists: _readPlaylists(remote),
         settings: _readSettings(),
       );
 
@@ -57,27 +65,40 @@ class SyncRepository {
     return stableHash('${PlaylistScope.of(p)}|$where|$password');
   }
 
-  Map<String, XtreamProfile> _localPlaylists() {
+  Map<String, XtreamProfile> _localPlaylists([SyncBlob? remote]) {
     final out = <String, XtreamProfile>{};
     for (final row in StorageService.profilesBox.values.toList()) {
       var p = XtreamProfile.fromMap(row);
       if (p.syncKey == null) {
         final password = p.isM3u ? '' : _credentials.localPassword(p.id);
         if (password == null) continue;
-        p = p.copyWith(syncKey: _newKey(p, password), scope: PlaylistScope.of(p));
-        StorageService.profilesBox.put(p.id, p.toMap());
+        final key = _newKey(p, password);
+        // Riscritta dopo averla tolta da qui: deve restare, anche se l'altro
+        // dispositivo ha l'orologio avanti.
+        final gone = SyncTombstones.at(SyncTombstones.playlists, key) ?? -1;
+        // La chiave è l'impronta dei dati di partenza: se di là c'è già, magari
+        // con la password poi cambiata, quelli scritti qui non sono più nuovi.
+        final there = remote?.playlists[key];
+        final known = there != null && !there.deleted && there.updatedAt > gone;
+        p = p.copyWith(
+          syncKey: key,
+          scope: PlaylistScope.of(p),
+          updatedAt: known ? 0 : max(p.updatedAt, gone + 1),
+        );
+        if (remote != null) StorageService.profilesBox.put(p.id, p.toMap());
       }
-      out.putIfAbsent(p.syncKey!, () => p);
+      final twin = out[p.syncKey!];
+      if (twin == null || p.updatedAt > twin.updatedAt) out[p.syncKey!] = p;
     }
     return out;
   }
 
-  Map<String, SyncEntry> _readPlaylists() {
+  Map<String, SyncEntry> _readPlaylists([SyncBlob? remote]) {
     final out = <String, SyncEntry>{
       for (final t in SyncTombstones.all(SyncTombstones.playlists).entries)
         t.key: SyncEntry.tombstone(t.value),
     };
-    for (final MapEntry(:key, value: p) in _localPlaylists().entries) {
+    for (final MapEntry(:key, value: p) in _localPlaylists(remote).entries) {
       final password = p.isM3u ? null : _credentials.localPassword(p.id);
       // Senza password altrove non servirebbe: si aspetta di averla.
       if (!p.isM3u && password == null) continue;
@@ -130,18 +151,21 @@ class SyncRepository {
   /// ⚠️ An entry changed here while the merge was being written is left alone:
   /// it is newer than what was merged, and the next sync carries it. Otherwise
   /// a sync started just before pressing play could rewind the resume point.
+  ///
+  /// ⚠️ Si scrive e si segnala solo ciò che cambia: far rileggere tutto a ogni
+  /// giro farebbe ripartire un altro invio, e così per sempre.
   Future<SyncApplied> applyMerged(SyncBlob merged) async {
-    await _applySection(
+    final applied = SyncApplied();
+    applied.favorites = await _applySection(
       StorageService.favoritesBox,
       merged.favorites,
       SyncTombstones.favorites,
     );
-    await _applySection(
+    applied.progress = await _applySection(
       StorageService.watchProgressBox,
       merged.progress,
       SyncTombstones.progress,
     );
-    final applied = SyncApplied();
     await _applyPlaylists(merged.playlists, applied);
     await _applySettings(merged.settings, applied);
     return applied;
@@ -159,7 +183,7 @@ class SyncRepository {
       final local = _localPlaylists()[key];
       if (entry.deleted) {
         liveTombstones.add(key);
-        SyncTombstones.mark(SyncTombstones.playlists, key, atMs: entry.updatedAt);
+        SyncTombstones.mark(SyncTombstones.playlists, key, entry.updatedAt);
         if (local == null) continue;
         await StorageService.profilesBox.delete(local.id);
         await _credentials.deletePassword(local.id);
@@ -178,7 +202,11 @@ class SyncRepository {
       }
       // La password prima: appena compare la playlist parte la richiesta.
       final password = data['password'];
-      if (password is String) await _credentials.savePassword(id, password);
+      final samePassword =
+          password is! String || password == _credentials.localPassword(id);
+      // Diversa solo per campi che questa versione non conosce.
+      if (samePassword && mapEquals(local?.toMap(), next.toMap())) continue;
+      if (!samePassword) await _credentials.savePassword(id, password);
       await StorageService.profilesBox.put(id, next.toMap());
       applied.playlists = true;
       applied.catalogs |= local != null &&
@@ -221,11 +249,12 @@ class SyncRepository {
     SyncTombstones.retainOnly(SyncTombstones.settings, liveTombstones);
   }
 
-  static Future<void> _applySection(
+  static Future<bool> _applySection(
     Box<Map> box,
     Map<String, SyncEntry> section,
     String tombstoneSection,
   ) async {
+    var changed = false;
     final liveTombstones = <String>{};
     for (final e in section.entries) {
       final row = box.get(e.key);
@@ -238,15 +267,19 @@ class SyncRepository {
       }
       if (e.value.deleted) {
         liveTombstones.add(e.key);
-        SyncTombstones.mark(tombstoneSection, e.key, atMs: e.value.updatedAt);
+        SyncTombstones.mark(tombstoneSection, e.key, e.value.updatedAt);
+        if (row == null) continue;
         await box.delete(e.key);
       } else {
         SyncTombstones.clear(tombstoneSection, e.key);
+        if (mapEquals(row, e.value.data)) continue;
         await box.put(e.key, e.value.data!);
       }
+      changed = true;
     }
     // Tombstones the merge pruned (too old) must go too, or they'd keep
     // deleting an entry that everyone has since forgotten about.
     SyncTombstones.retainOnly(tombstoneSection, liveTombstones);
+    return changed;
   }
 }

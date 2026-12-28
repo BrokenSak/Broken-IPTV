@@ -44,11 +44,21 @@ class SyncService {
 
   /// The stored blob, or null when this code has nothing yet (first device).
   /// Throws on network/server errors — the caller reports them.
-  Future<SyncSnapshot?> fetch({required String endpoint, required String code}) async {
+  ///
+  /// [known] è la versione già vista: se è ancora quella torna lo stesso `etag`
+  /// con un blob vuoto, senza scaricare né decifrare niente.
+  Future<SyncSnapshot?> fetch({
+    required String endpoint,
+    required String code,
+    String? known,
+  }) async {
     final keys = await deriveSyncKeys(code);
-    final resp = await _get(_uri(endpoint, '/v2/blob/${keys.id}'));
+    final resp = await _get(_uri(endpoint, '/v2/blob/${keys.id}'), known: known);
     if (resp.statusCode == 404) return null;
     final etag = resp.headers.value('etag');
+    if (known != null && (resp.statusCode == 304 || etag == known)) {
+      return SyncSnapshot(blob: const {}, etag: known);
+    }
     final body = jsonDecode(resp.data ?? '');
     if (etag == null || body is! Map || body['data'] is! String) {
       throw const FormatException('Risposta del servizio non valida');
@@ -71,13 +81,13 @@ class SyncService {
     return body is Map ? body.cast<String, dynamic>() : null;
   }
 
-  Future<Response<String>> _get(Uri uri) => _dio.getUri<String>(
+  Future<Response<String>> _get(Uri uri, {String? known}) => _dio.getUri<String>(
         uri,
         options: Options(
           responseType: ResponseType.plain,
           // 404 is a normal answer ("nothing stored"), not a failure.
-          validateStatus: (s) => s == 200 || s == 404,
-          headers: const {'Cache-Control': 'no-cache'},
+          validateStatus: (s) => s == 200 || s == 404 || (s == 304 && known != null),
+          headers: {'Cache-Control': 'no-cache', 'If-None-Match': ?known},
         ),
       );
 

@@ -21,15 +21,19 @@ class WatchProgressRepository {
   Future<void> save(WatchProgress p) {
     // Watching something again undoes a previous "rimuovi da Continua".
     final key = PlaylistScope.key(p.key);
+    final at = _stamp(key, now: p.updatedAt);
     SyncTombstones.clear(SyncTombstones.progress, key);
-    return StorageService.watchProgressBox.put(key, p.toMap());
+    return StorageService.watchProgressBox.put(key, {...p.toMap(), 'updatedAt': at});
   }
 
   Future<void> remove(String unscoped) {
     final key = PlaylistScope.key(unscoped);
-    SyncTombstones.mark(SyncTombstones.progress, key);
+    SyncTombstones.mark(SyncTombstones.progress, key, _stamp(key));
     return StorageService.watchProgressBox.delete(key);
   }
+
+  static int _stamp(String key, {int? now}) => SyncTombstones.stamp(SyncTombstones.progress,
+      key, StorageService.watchProgressBox.get(key)?['updatedAt'], now: now);
 
   /// Movies in progress (not finished), most recent first.
   List<WatchProgress> continueMovies() {

@@ -31,14 +31,20 @@ String? _rootRedirect(BuildContext context, GoRouterState state) {
       StorageService.prefsBox.get('device_mode') == null) {
     return '/device-mode';
   }
-  if (StorageService.profilesBox.isEmpty &&
-      loc != '/profiles' &&
-      loc != '/profiles/add' &&
-      loc != '/device-mode') {
+  if (StorageService.profilesBox.isEmpty && !worksWithoutPlaylist(loc)) {
     return '/profiles';
   }
   return null;
 }
+
+/// I film scaricati sono sul dispositivo: si guardano anche senza abbonamento.
+bool worksWithoutPlaylist(String location) => const [
+      '/profiles',
+      '/profiles/add',
+      '/device-mode',
+      '/downloads',
+      '/player',
+    ].contains(location);
 
 // Each screen is wrapped so it paints its own opaque abstract background;
 // that makes a pushed page fully cover the previous one during transitions.

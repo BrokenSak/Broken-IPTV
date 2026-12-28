@@ -21,16 +21,19 @@ class FavoritesRepository {
   /// the cross-device sync tell this add apart from an older removal.
   Future<void> add(FavoriteItem item) {
     final key = PlaylistScope.key(item.key);
+    final stamped = item.stamped(_stamp(key));
     SyncTombstones.clear(SyncTombstones.favorites, key);
-    final stamped = item.stamped(DateTime.now().millisecondsSinceEpoch);
     return StorageService.favoritesBox.put(key, stamped.toMap());
   }
 
   Future<void> remove(FavoriteType type, String id) {
     final key = PlaylistScope.key('${type.name}:$id');
-    SyncTombstones.mark(SyncTombstones.favorites, key);
+    SyncTombstones.mark(SyncTombstones.favorites, key, _stamp(key));
     return StorageService.favoritesBox.delete(key);
   }
+
+  static int _stamp(String key) => SyncTombstones.stamp(
+      SyncTombstones.favorites, key, StorageService.favoritesBox.get(key)?['updatedAt']);
 
   Future<void> toggle(FavoriteItem item) async {
     if (isFavorite(item.type, item.id)) {

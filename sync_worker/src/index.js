@@ -1,12 +1,14 @@
 /**
  * Broken IPTV — backend di sincronizzazione.
  *
- * Tiene un blob per codice di sincronizzazione (preferiti + "Continua a
- * guardare") e l'elenco dei consigli della Home: niente pannello, niente account, niente codici da
- * abilitare. Il blob arriva **già cifrato** dal dispositivo; qui non passano né
- * il codice né la chiave, quindi il server non può leggere cosa conserva.
+ * Tiene un blob per codice di sincronizzazione (playlist con la password,
+ * impostazioni, preferiti, "Continua a guardare") e l'elenco dei consigli della
+ * Home: niente pannello, niente account, niente codici da abilitare. Il blob
+ * arriva **già cifrato** dal dispositivo; qui non passano né il codice né la
+ * chiave, quindi il server non può leggere cosa conserva.
  *
- *   GET    /v2/blob/<id>  -> {"v":2,"data":"…"} + ETag, 404 se non c'è nulla
+ *   GET    /v2/blob/<id>  -> {"v":2,"data":"…"} + ETag, 404 se non c'è nulla,
+ *                            304 se è ancora la versione di If-None-Match
  *   PUT    /v2/blob/<id>  -> crea (If-None-Match: *) o sostituisce
  *                            (If-Match: "<versione>"); 412 se nel frattempo ha
  *                            scritto un altro dispositivo
@@ -127,7 +129,13 @@ async function blob(request, env, id) {
       .bind(id)
       .first();
     if (!row) return json({ error: 'empty' }, 404);
-    return json({ v: 2, data: row.data }, 200, { etag: etag(row.version) });
+    const headers = { etag: etag(row.version), 'cache-control': 'no-store' };
+    // Chi ha già questa versione non la riscarica: con l'app aperta si chiede
+    // ogni due minuti, e quasi sempre non è cambiato niente.
+    if (parseVersion(request.headers.get('if-none-match')) === row.version) {
+      return new Response(null, { status: 304, headers });
+    }
+    return json({ v: 2, data: row.data }, 200, headers);
   }
 
   if (request.method === 'PUT') {

@@ -10,7 +10,7 @@ import 'package:broken_iptv/state/sync_providers.dart';
 /// **"Attiva" deve voler dire che funziona**, non che c'è un codice salvato.
 class _ServizioRotto extends SyncService {
   @override
-  Future<SyncSnapshot?> fetch({required String endpoint, required String code}) async =>
+  Future<SyncSnapshot?> fetch({required String endpoint, required String code, String? known}) async =>
       throw const SocketException('niente rete');
 }
 

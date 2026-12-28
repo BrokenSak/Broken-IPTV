@@ -110,7 +110,7 @@ class _SyncOnWindowClose with WindowListener {
     try {
       await _container
           .read(syncProvider.notifier)
-          .syncIfChanged()
+          .syncIfChanged(leaving: true)
           .timeout(const Duration(seconds: 4));
     } catch (_) {}
     // Dopo destroy() il processo finisce di colpo (windows/runner/main.cpp):

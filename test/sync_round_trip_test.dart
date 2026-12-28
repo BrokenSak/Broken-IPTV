@@ -28,7 +28,7 @@ class _Server extends SyncService {
   }
 
   @override
-  Future<SyncSnapshot?> fetch({required String endpoint, required String code}) async {
+  Future<SyncSnapshot?> fetch({required String endpoint, required String code, String? known}) async {
     fetches++;
     final snapshot = blob == null ? null : SyncSnapshot(blob: blob!, etag: '"$version"');
     final hook = afterFetch;

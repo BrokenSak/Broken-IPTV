@@ -86,27 +86,22 @@ class _NoPlaylistState extends ConsumerState<_NoPlaylist> {
     );
     if (typed == null || !mounted) return;
     final sync = ref.read(syncProvider.notifier);
-    if (!sync.setCode(typed)) return;
     setState(() {
       _joining = true;
       _problem = null;
     });
-    await sync.syncNow();
+    var problem = await sync.join(typed);
     if (!mounted) return;
-    final failed = ref.read(syncProvider).truth != SyncTruth.attiva;
-    final empty = ref.read(profilesProvider).isEmpty;
-    // ⚠️ Un codice sbagliato di una lettera è un codice valido, solo di nessuno:
-    // tenerlo vorrebbe dire una sincronizzazione "attiva" col vuoto.
-    if (empty) sync.disable();
+    if (problem == null && ref.read(profilesProvider).isEmpty) {
+      problem = ref.read(syncProvider).truth == SyncTruth.attiva
+          ? 'Con questo codice non c\'è ancora nessuna playlist. Apri prima l\'app, '
+              'aggiornata, sul dispositivo che ce l\'ha.'
+          : 'Non riesco a collegarmi. Controlla la connessione e riprova.';
+      sync.disable();
+    }
     setState(() {
       _joining = false;
-      _problem = !empty
-          ? null
-          : failed
-              ? 'Non riesco a collegarmi. Controlla la connessione e riprova.'
-              : 'Con questo codice non c\'è nessuna playlist. Controlla di averlo '
-                  'scritto giusto e che l\'app sia aggiornata anche sul dispositivo '
-                  'dove l\'hai letto.';
+      _problem = problem;
     });
   }
 

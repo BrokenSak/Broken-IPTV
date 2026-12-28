@@ -37,14 +37,17 @@ final xtreamSessionProvider = FutureProvider<ContentSource?>((ref) async {
   final profileId = ref.watch(selectedProfileIdProvider);
   if (profileId == null) return null;
 
-  final profiles = ref.watch(profilesProvider);
-  XtreamProfile? profile;
-  for (final p in profiles) {
-    if (p.id == profileId) {
-      profile = p;
-      break;
-    }
-  }
+  XtreamProfile? mine(List<XtreamProfile> all) =>
+      all.where((p) => p.id == profileId).firstOrNull;
+  // Solo la playlist in uso: un'altra aggiunta o cambiata altrove non deve far
+  // ripartire cataloghi e guide. `updatedAt` c'è per la password.
+  ref.watch(profilesProvider.select((all) {
+    final p = mine(all);
+    return p == null
+        ? null
+        : (p.kind, p.host, p.username, p.m3uUrl, p.epgUrl, p.updatedAt);
+  }));
+  final profile = mine(ref.read(profilesProvider));
   if (profile == null) return null;
 
   if (profile.isM3u) {
