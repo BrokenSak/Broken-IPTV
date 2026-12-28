@@ -67,7 +67,7 @@ class VodDetailScreen extends ConsumerWidget {
                       Text(
                         progress.finished
                             ? 'Visto'
-                            : 'Ripreso al ${formatHms(Duration(milliseconds: progress.positionMs))}',
+                            : 'Lasciato a ${formatHms(Duration(milliseconds: progress.positionMs))}',
                         style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
                       ),
                     ],
