@@ -31,8 +31,48 @@ String trackLabel(TrackInfo t) {
 bool _isForced(TrackInfo t) =>
     RegExp(r'forced|forzat|signs', caseSensitive: false).hasMatch(t.title ?? '');
 
-/// Etichette dei sottotitoli, distinte anche quando la lingua è la stessa.
-List<String> subtitleLabels(List<TrackInfo> tracks) {
+/// Commenti e audiodescrizioni: mai da soli.
+final _notTheFilm = RegExp(r'comment|descri[pz]', caseSensitive: false);
+
+/// ⚠️ A parole intere: "Dolby Dig**ita**l" non è italiano.
+final _italianTitle = RegExp(r'\b(ita|italian[oa]?)\b', caseSensitive: false);
+
+/// Quale audio far partire: quello scelto a mano ([chosen]), poi l'italiano.
+/// Null se decide il video.
+String? preferredAudio(List<TrackInfo> tracks, {TrackInfo? chosen}) {
+  if (chosen != null) {
+    final same = tracks.where((t) => t == chosen).firstOrNull ??
+        (languageName(chosen.language) == null
+            ? null
+            : tracks
+                .where((t) => languageName(t.language) == languageName(chosen.language))
+                .firstOrNull);
+    if (same != null) return same.id;
+  }
+  bool film(TrackInfo t) => !_notTheFilm.hasMatch(t.title ?? '');
+  final byLanguage = tracks.where((t) => languageName(t.language) == 'Italiano');
+  final byTitle = tracks.where(
+      (t) => languageName(t.language) == null && _italianTitle.hasMatch(t.title ?? ''));
+  return (byLanguage.where(film).firstOrNull ??
+          byTitle.where(film).firstOrNull ??
+          byLanguage.firstOrNull)
+      ?.id;
+}
+
+/// Sottotitoli fatti di immagini: li disegna il motore, non l'app.
+const imageSubtitleCodecs = {'dvd_subtitle', 'dvb_subtitle'};
+
+/// Quelli che il motore non sa leggere, né su Windows né su Android (i primi
+/// sono dei Blu-ray, l'ultimo è il televideo): sceglierli non faceva niente.
+const unreadableSubtitleCodecs = {
+  'hdmv_pgs_subtitle',
+  'hdmv_text_subtitle',
+  'arib_caption',
+  'dvb_teletext',
+};
+
+/// Etichette di audio e sottotitoli, distinte anche a parità di lingua.
+List<String> trackLabels(List<TrackInfo> tracks) {
   final seen = <String, int>{};
   return [
     for (final t in tracks)

@@ -7,8 +7,11 @@ import 'package:broken_iptv/core/format.dart';
 import 'package:broken_iptv/core/theme/app_theme.dart';
 import 'package:broken_iptv/core/ui_mode.dart';
 import 'package:broken_iptv/data/services/device_mode_service.dart';
+import 'package:broken_iptv/presentation/common/glass_dropdown.dart';
+import 'package:broken_iptv/presentation/common/tv_focusable.dart';
 import 'package:broken_iptv/presentation/screens/player/player_controls.dart';
 import 'package:broken_iptv/state/player_settings_providers.dart';
+import 'package:media_kit/media_kit.dart' show AudioTrack;
 
 /// Simulated-remote tests for the player chrome.
 ///
@@ -266,7 +269,30 @@ void main() {
 
   group('funzioni e highlight', _functionAndHighlightTests);
 
+  group('finestra stretta', _narrowTests);
+
   group('barra temporale', () {
+    testWidgets('durata ancora ignota: toccarla non riporta all\'inizio',
+        (tester) async {
+      final seeks = <Duration>[];
+      final node = FocusNode(debugLabel: 'primary');
+      addTearDown(node.dispose);
+      await tester.pumpWidget(_TestHost(
+        builder: (_) => _chrome(
+          primaryNode: node,
+          seekCalls: seeks,
+          position: const Duration(minutes: 30),
+          duration: Duration.zero,
+        ),
+      ));
+      await tester.pump();
+
+      await tester.tap(find.byType(Slider));
+      await tester.pump();
+      expect(seeks, isEmpty);
+      expect(tester.widget<Slider>(find.byType(Slider)).value, 0);
+    });
+
     testWidgets('uno scattino sposta di pochi secondi, non a salti enormi',
         (tester) async {
       final seeks = <Duration>[];
@@ -418,6 +444,94 @@ class _TestHost extends StatelessWidget {
   }
 }
 
+/// Su Windows la finestra si stringe fino a 640 punti, e a quella misura i
+/// comandi di destra uscivano dal bordo: non si vedevano e non si premevano.
+void _narrowTests() {
+  Widget panel({required bool isLive, required double text}) => ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.dark,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
+              child: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: PlayerControlsPanel(
+                    playing: true,
+                    isLive: isLive,
+                    position: const Duration(hours: 1, minutes: 1),
+                    duration: const Duration(hours: 2, minutes: 10),
+                    volume: 100,
+                    rate: 1.25,
+                    subtitlesOn: true,
+                    aspect: VideoAspect.original,
+                    skipSeconds: 30,
+                    formatDuration: formatHms,
+                    onSkipBack: () {},
+                    onSkipForward: () {},
+                    onPlayPause: () {},
+                    onSeek: (_) {},
+                    onVolume: (_) {},
+                    onMute: () {},
+                    onSubtitlesChanged: (_) {},
+                    onAspect: () {},
+                    onRate: (_) {},
+                    channelListOpen: false,
+                    onChannelList: isLive ? () {} : null,
+                    episodeListOpen: false,
+                    onEpisodeList: isLive ? null : () {},
+                    onNextEpisode: isLive ? null : () {},
+                    audioTracks: const [
+                      AudioTrack('1', null, 'ita'),
+                      AudioTrack('2', null, 'eng'),
+                    ],
+                    currentAudioId: '1',
+                    onSelectAudio: (_) {},
+                    showVolume: true,
+                    primaryFocusNode: FocusNode(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  for (final isLive in [false, true]) {
+    testWidgets('${isLive ? 'diretta' : 'serie'}: ogni comando resta nella finestra',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      for (var width = 640.0; width <= 1280; width += 40) {
+        tester.view.physicalSize = Size(width, 500);
+        await tester.pumpWidget(panel(isLive: isLive, text: 1));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'larghezza $width');
+        for (final button in find.byType(PlayerButton).evaluate()) {
+          final box = tester.getRect(find.byWidget(button.widget));
+          expect(box.left >= 0 && box.right <= width, isTrue,
+              reason: 'larghezza $width: ${(button.widget as PlayerButton).tooltip} a $box');
+        }
+      }
+    });
+  }
+
+  testWidgets('con il testo ingrandito anche', (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    for (final text in [1.3, 2.0]) {
+      for (final width in [640.0, 800.0, 960.0]) {
+        tester.view.physicalSize = Size(width, 500);
+        await tester.pumpWidget(panel(isLive: false, text: text));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'testo $text, larghezza $width');
+        expect(tester.getRect(find.byType(PlayerButton).last).right,
+            lessThanOrEqualTo(width));
+      }
+    }
+  });
+}
+
 /// Functions + highlighting of the player controls, driven by the remote.
 /// Added on request ("crea un test per funzioni e highlight del player, ogni
 /// volta ci sta un problema"): every control must (a) be reachable, (b) show
@@ -489,6 +603,51 @@ void _functionAndHighlightTests() {
     await tester.pumpAndSettle();
     expect(rates, isNotEmpty, reason: 'picking an entry must set the speed');
     expect(rates.last, greaterThan(1.0));
+  });
+
+  testWidgets('la tendina avvisa il lettore quando si apre e si chiude',
+      (tester) async {
+    final open = <bool>[];
+    MenuController? menu;
+    TvFocusable.debugDpadOverride = true;
+    addTearDown(() => TvFocusable.debugDpadOverride = null);
+    Widget host({required bool shown}) => MaterialApp(
+          theme: AppTheme.dark,
+          home: Scaffold(
+            body: shown
+                ? PlayerMenuButton<int>(
+                    tooltip: 'Prova',
+                    value: 1,
+                    entries: const [
+                      GlassDropdownEntry(value: 1, label: 'uno'),
+                      GlassDropdownEntry(value: 2, label: 'due'),
+                    ],
+                    onSelected: (_) {},
+                    onMenu: (m) {
+                      menu = m ?? menu;
+                      open.add(m != null);
+                    },
+                    child: const Text('apri'),
+                  )
+                : const SizedBox(),
+          ),
+        );
+    await tester.pumpWidget(host(shown: true));
+    await tester.tap(find.text('apri'));
+    await tester.pumpAndSettle();
+    expect(open, [true]);
+
+    // È così che la chiude il tasto Indietro.
+    menu!.close();
+    await tester.pumpAndSettle();
+    expect(open, [true, false]);
+    expect(find.text('due'), findsNothing);
+
+    // Sparisce da aperta: senza avviso i controlli non si nasconderebbero più.
+    await tester.tap(find.text('apri'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(host(shown: false));
+    expect(open, [true, false, true, false]);
   });
 
   testWidgets('sottotitoli: menu a tendina on/off', (tester) async {

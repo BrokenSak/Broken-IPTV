@@ -8,6 +8,8 @@ import 'package:broken_iptv/presentation/screens/player/player_keys.dart';
 /// which ate the volume key too — the volume only moved from the 2nd press.
 void main() {
   _backKeyRules();
+  _remoteMediaKeys();
+  _windowsShortcuts();
   const volumeKeys = [
     LogicalKeyboardKey.audioVolumeUp,
     LogicalKeyboardKey.audioVolumeDown,
@@ -294,7 +296,7 @@ void _backKeyRules() {
         );
       });
 
-      test('${key.debugName}: ignorato anche su desktop e sul live', () {
+      test('${key.debugName}: su desktop e sul live non riapre i controlli', () {
         expect(
           playerKeyAction(
               key: key,
@@ -302,9 +304,102 @@ void _backKeyRules() {
               controlsVisible: false,
               isDesktop: true,
               isLive: true),
-          PlayerKeyAction.ignore,
+          // Su Windows Esc chiude ciò che è aperto sopra il video.
+          key == LogicalKeyboardKey.escape
+              ? PlayerKeyAction.escape
+              : PlayerKeyAction.ignore,
         );
       });
     }
+  });
+}
+
+/// I tasti dedicati dei telecomandi (Fire TV: Riproduci/Pausa e i due di
+/// spostamento), che prima aprivano soltanto i controlli.
+void _remoteMediaKeys() {
+  group('tasti multimediali del telecomando', () {
+    PlayerKeyAction on(LogicalKeyboardKey key,
+            {bool isLive = false, bool visible = false, bool isRepeat = false}) =>
+        playerKeyAction(
+          key: key,
+          isKeyDown: !isRepeat,
+          isRepeat: isRepeat,
+          controlsVisible: visible,
+          isLive: isLive,
+        );
+
+    test('agiscono a controlli aperti e chiusi', () {
+      for (final visible in [true, false]) {
+        expect(on(LogicalKeyboardKey.mediaPlayPause, visible: visible),
+            PlayerKeyAction.playPause);
+        expect(on(LogicalKeyboardKey.mediaFastForward, visible: visible),
+            PlayerKeyAction.seekForward);
+        expect(on(LogicalKeyboardKey.mediaRewind, visible: visible),
+            PlayerKeyAction.seekBackward);
+      }
+    });
+
+    test('«Riproduci» non mette in pausa, «Pausa» non fa ripartire', () {
+      expect(on(LogicalKeyboardKey.mediaPlay), PlayerKeyAction.play);
+      expect(on(LogicalKeyboardKey.mediaPause), PlayerKeyAction.pause);
+    });
+
+    test('tenuti premuti continuano a spostare, ma non lampeggia la pausa', () {
+      expect(on(LogicalKeyboardKey.mediaFastForward, isRepeat: true),
+          PlayerKeyAction.seekForward);
+      expect(on(LogicalKeyboardKey.mediaPlayPause, isRepeat: true),
+          PlayerKeyAction.ignore);
+    });
+
+    test('sulla diretta non c\'è niente da spostare né da fermare', () {
+      for (final key in [
+        LogicalKeyboardKey.mediaPlayPause,
+        LogicalKeyboardKey.mediaPlay,
+        LogicalKeyboardKey.mediaPause,
+        LogicalKeyboardKey.mediaFastForward,
+        LogicalKeyboardKey.mediaRewind,
+      ]) {
+        expect(on(key, isLive: true), PlayerKeyAction.revealControls);
+      }
+    });
+  });
+}
+
+void _windowsShortcuts() {
+  group('scorciatoie di Windows', () {
+    PlayerKeyAction on(LogicalKeyboardKey key,
+            {bool isDesktop = true, bool isRepeat = false, bool isLive = true}) =>
+        playerKeyAction(
+          key: key,
+          isKeyDown: !isRepeat,
+          isRepeat: isRepeat,
+          controlsVisible: false,
+          isDesktop: isDesktop,
+          isLive: isLive,
+        );
+
+    test('M muto, F e F11 schermo intero, anche sulla diretta', () {
+      expect(on(LogicalKeyboardKey.keyM), PlayerKeyAction.mute);
+      expect(on(LogicalKeyboardKey.keyF), PlayerKeyAction.fullscreen);
+      expect(on(LogicalKeyboardKey.f11), PlayerKeyAction.fullscreen);
+    });
+
+    test('solo su Windows', () {
+      for (final key in [
+        LogicalKeyboardKey.keyM,
+        LogicalKeyboardKey.keyF,
+        LogicalKeyboardKey.f11,
+      ]) {
+        expect(on(key, isDesktop: false), PlayerKeyAction.revealControls);
+      }
+    });
+
+    test('tenute premute: il volume continua a salire, il muto non lampeggia', () {
+      expect(on(LogicalKeyboardKey.arrowUp, isRepeat: true), PlayerKeyAction.volumeUp);
+      expect(on(LogicalKeyboardKey.arrowRight, isRepeat: true, isLive: false),
+          PlayerKeyAction.seekForward);
+      expect(on(LogicalKeyboardKey.keyM, isRepeat: true), PlayerKeyAction.ignore);
+      expect(on(LogicalKeyboardKey.f11, isRepeat: true), PlayerKeyAction.ignore);
+    });
   });
 }

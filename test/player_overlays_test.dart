@@ -22,6 +22,7 @@ import 'package:broken_iptv/presentation/common/watch_bar.dart';
 import 'package:broken_iptv/presentation/screens/player/channel_list_overlay.dart';
 import 'package:broken_iptv/presentation/screens/player/episode_list_overlay.dart';
 import 'package:broken_iptv/state/live_providers.dart';
+import 'package:broken_iptv/state/search_providers.dart';
 import 'package:broken_iptv/state/series_providers.dart';
 
 /// Simulated-remote drive of the player's list overlays ("Episodi"/"Canali"):
@@ -69,7 +70,10 @@ class FakeSeriesRepository extends SeriesRepository {
 }
 
 class FakeLiveRepository extends LiveRepository {
-  FakeLiveRepository() : super(_fakeSession());
+  FakeLiveRepository({this.channelCount = 2}) : super(_fakeSession());
+
+  /// Oltre i primi due, tutti nella categoria Sport.
+  final int channelCount;
 
   @override
   Future<List<XtreamCategory>> getCategories() async => const [
@@ -81,6 +85,8 @@ class FakeLiveRepository extends LiveRepository {
   Future<List<Channel>> getAllChannels() async => [
         Channel(streamId: '100', name: 'Canale Uno', categoryId: '1'),
         Channel(streamId: '200', name: 'Canale Due', categoryId: '2'),
+        for (var i = 3; i <= channelCount; i++)
+          Channel(streamId: '${i * 100}', name: 'Canale $i', categoryId: '1'),
       ];
 
   @override
@@ -299,6 +305,8 @@ void main() {
 
   group('scorrimento lista episodi', _scrollFocusTests);
 
+  group('aperto lontano dalla cima', _farRowTests);
+
   group('ChannelListOverlay (TV remote)', () {
     testWidgets('OK zaps to the focused channel; category filter works',
         (tester) async {
@@ -440,6 +448,137 @@ void _compositionTests() {
     expect(behind.hasPrimaryFocus, isFalse);
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'channels.current');
     expect(find.text('In riproduzione'), findsOneWidget);
+  });
+}
+
+/// Aprire l'elenco su un canale (o un episodio) lontano dalla cima.
+///
+/// La riga giusta non era ancora costruita: il fuoco richiesto lì andava perso,
+/// l'elenco si apriva in cima e il telecomando non rispondeva.
+void _farRowTests() {
+  Future<void> pumpChannels(WidgetTester tester, String current,
+      {double text = 1}) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        liveRepositoryProvider
+            .overrideWith((ref) async => FakeLiveRepository(channelCount: 9000)),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.dark,
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  ChannelListOverlay(
+                    currentStreamId: current,
+                    onClose: () {},
+                    onSelect: (_, _) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+  }
+
+  for (final (n, where) in [(5000, 'in mezzo'), (9000, 'in fondo')]) {
+    testWidgets('canale $where a novemila: si apre lì, col fuoco sopra',
+        (tester) async {
+      await pumpChannels(tester, '${n * 100}');
+      expect(find.text('In riproduzione').hitTestable(), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'channels.current');
+
+      await _press(tester, LogicalKeyboardKey.arrowUp);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'channels.${(n - 1) * 100}');
+    });
+  }
+
+  for (final text in [1.0, 1.3, 2.0]) {
+    testWidgets('testo a $text: la riga in riproduzione sta nella sua altezza',
+        (tester) async {
+      await pumpChannels(tester, '500000', text: text);
+      final row = tester.getRect(find.ancestor(
+          of: find.text('In riproduzione'), matching: find.byType(ListTile)));
+      final name = tester.getRect(find.text('Canale 5000'));
+      final line = tester.getRect(find.text('In riproduzione'));
+      expect(row.height, closeTo(56 * text, 0.01));
+      expect(name.top, greaterThanOrEqualTo(row.top));
+      expect(line.bottom, lessThanOrEqualTo(row.bottom));
+    });
+
+    testWidgets('testo a $text: anche quella degli episodi', (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          seriesRepositoryProvider
+              .overrideWith((ref) async => FakeSeriesRepository(episodeCount: 40)),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
+              child: Scaffold(
+                body: Stack(children: [
+                  EpisodeListOverlay(
+                    seriesId: _seriesId,
+                    currentEpisodeId: 'e33',
+                    fallbackImage: null,
+                    onClose: () {},
+                    onSelect: (_) {},
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'episodes.current');
+      final row = tester.getRect(find.ancestor(
+          of: find.text('In riproduzione'), matching: find.byType(ListTile)));
+      expect(row.height, closeTo(88 * text, 0.01));
+      expect(tester.getRect(find.text('33. Ep 33')).top, greaterThanOrEqualTo(row.top));
+      expect(tester.getRect(find.text('In riproduzione')).bottom,
+          lessThanOrEqualTo(row.bottom));
+    });
+  }
+
+  testWidgets('una categoria nascosta mentre è aperta sparisce subito',
+      (tester) async {
+    final hidden = ValueNotifier<Set<String>>({});
+    final hiddenProvider = Provider<Set<String>>((ref) {
+      hidden.addListener(ref.invalidateSelf);
+      ref.onDispose(() => hidden.removeListener(ref.invalidateSelf));
+      return hidden.value;
+    });
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        liveRepositoryProvider.overrideWith((ref) async => FakeLiveRepository()),
+        hiddenLiveCategoriesProvider.overrideWith((ref) => ref.watch(hiddenProvider)),
+      ],
+      child: _shell(ChannelListOverlay(
+        currentStreamId: '100',
+        onClose: () {},
+        onSelect: (_, _) {},
+      )),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tutti i canali'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('News'));
+    await tester.pumpAndSettle();
+    expect(find.text('Canale Due'), findsOneWidget);
+
+    hidden.value = {'2'};
+    await tester.pumpAndSettle();
+    expect(find.text('Canale Due'), findsNothing);
+    expect(find.text('News'), findsNothing);
+    expect(find.text('Canale Uno'), findsOneWidget, reason: 'torna a tutti i canali');
   });
 }
 

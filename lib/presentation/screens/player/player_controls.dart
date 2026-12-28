@@ -11,6 +11,7 @@ import '../../../core/ui_mode.dart';
 import '../../../data/models/epg_program.dart';
 import '../../../state/live_providers.dart';
 import '../../../state/player_settings_providers.dart';
+import '../../common/glass_dropdown.dart';
 import '../../common/tv_focusable.dart';
 
 /// The player's chrome — top bar, bottom controls panel, seek bar and the
@@ -35,7 +36,6 @@ String formatSpeed(double rate) {
   return '${text}x';
 }
 
-/// Human-readable label for an audio track (language name, else title, else id).
 class PlayerTopBar extends ConsumerWidget {
   const PlayerTopBar({
     super.key,
@@ -286,87 +286,6 @@ class PlayerButton extends StatelessWidget {
   }
 }
 
-/// Audio-track picker. Same glass menu as [GlassDropdown]: every entry is a
-/// [TvFocusable] (visible ring + OK on TV) and the current track autofocuses
-/// when the menu opens, so the D-pad lands inside it. The old PopupMenuButton
-/// items had invisible focus here (transparent highlight + NoSplash).
-class _AudioMenuButton extends StatefulWidget {
-  const _AudioMenuButton({
-    required this.tracks,
-    required this.currentAudioId,
-    required this.onSelected,
-  });
-
-  final List<AudioTrack> tracks;
-  final String? currentAudioId;
-  final ValueChanged<AudioTrack> onSelected;
-
-  @override
-  State<_AudioMenuButton> createState() => _AudioMenuButtonState();
-}
-
-class _AudioMenuButtonState extends State<_AudioMenuButton> {
-  final _controller = MenuController();
-
-  @override
-  Widget build(BuildContext context) {
-    // The entry the D-pad lands on when the menu opens: the current track, or
-    // the first one if nothing matches (autofocus must land somewhere).
-    final focusId = widget.tracks.any((t) => t.id == widget.currentAudioId)
-        ? widget.currentAudioId
-        : (widget.tracks.isEmpty ? null : widget.tracks.first.id);
-
-    return MenuAnchor(
-      controller: _controller,
-      consumeOutsideTap: true,
-      style: MenuStyle(
-        backgroundColor: const WidgetStatePropertyAll(Color(0xF01C1C1E)),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        elevation: const WidgetStatePropertyAll(8),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: AppColors.glassBorder),
-          ),
-        ),
-        padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(vertical: 6, horizontal: 4)),
-      ),
-      menuChildren: [
-        for (final t in widget.tracks)
-          TvFocusable(
-            borderRadius: 10,
-            autofocus: t.id == focusId,
-            onTap: () {
-              _controller.close();
-              widget.onSelected(t);
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.check,
-                    size: 18,
-                    color: t.id == widget.currentAudioId ? Colors.white : Colors.transparent,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(trackLabel((id: t.id, language: t.language, title: t.title)), style: const TextStyle(color: Colors.white)),
-                ],
-              ),
-            ),
-          ),
-      ],
-      builder: (context, controller, _) => PlayerButton(
-        tooltip: 'Lingua audio',
-        onPressed: () => controller.isOpen ? controller.close() : controller.open(),
-        child: const Icon(Icons.multitrack_audio, color: Colors.white),
-      ),
-    );
-  }
-}
-
 /// Seek bar with its own focus ring: a bare Slider takes focus from the D-pad
 /// with no visible sign, which reads as "the focus vanished". Left/Right scrub
 /// while it is focused; Up/Down move on to the buttons.
@@ -475,7 +394,9 @@ class _SeekBarState extends State<SeekBar> {
 
   @override
   Widget build(BuildContext context) {
-    final maxMs = widget.duration.inMilliseconds.clamp(1, double.maxFinite.toInt());
+    // Durata ancora ignota: la barra piena mandava all'inizio chi la toccava.
+    final known = widget.duration > Duration.zero;
+    final maxMs = known ? widget.duration.inMilliseconds : 1;
     return Row(
       children: [
         Text(
@@ -504,9 +425,10 @@ class _SeekBarState extends State<SeekBar> {
               // wrapper above, which owns the ring AND the key handling.
               child: ExcludeFocus(
                 child: Slider(
-                  value: _shown.inMilliseconds.clamp(0, maxMs).toDouble(),
+                  value: known ? _shown.inMilliseconds.clamp(0, maxMs).toDouble() : 0,
                   max: maxMs.toDouble(),
                   onChanged: (v) {
+                    if (!known) return;
                     final target = Duration(milliseconds: v.round());
                     setState(() => _scrubbing = target);
                     widget.onSeek(target);
@@ -560,6 +482,7 @@ class PlayerControlsPanel extends StatelessWidget {
     required this.onSelectAudio,
     required this.showVolume,
     required this.primaryFocusNode,
+    this.onMenu,
   });
 
   static const _off = 'no';
@@ -567,6 +490,9 @@ class PlayerControlsPanel extends StatelessWidget {
 
   /// Where the D-pad focus lands when the menu opens.
   final FocusNode primaryFocusNode;
+
+  /// Vedi [GlassMenu.onMenu].
+  final ValueChanged<MenuController?>? onMenu;
 
   final bool playing;
   final bool isLive;
@@ -640,190 +566,205 @@ class PlayerControlsPanel extends StatelessWidget {
               onSeek: onSeek,
               formatDuration: formatDuration,
             ),
-          Row(
-            children: [
-              // Live channel list opener, at the bottom-left of the controls box.
-              if (onChannelList != null)
-                PlayerButton(
-                  // Live has no play/pause, so this is the main control.
-                  focusNode: isLive ? primaryFocusNode : null,
-                  onPressed: onChannelList!,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        channelListOpen ? Icons.close : Icons.playlist_play,
-                        color: Colors.white,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 6),
-                      const Text('Canali',
-                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                ),
-              // Series episode list opener (bottom-left, mirrors "Canali").
-              if (onEpisodeList != null)
-                PlayerButton(
-                  onPressed: onEpisodeList!,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        episodeListOpen ? Icons.close : Icons.video_library_outlined,
-                        color: Colors.white,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 6),
-                      const Text('Episodi',
-                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                ),
-              // Skip back/forward (on-demand content only).
-              if (!isLive)
-                _SkipButton(
-                  seconds: skipSeconds,
-                  forward: false,
-                  onPressed: onSkipBack,
-                ),
-              // Live streams can't be paused, so there's no play/pause button.
-              if (!isLive)
-                PlayerButton(
-                  focusNode: primaryFocusNode,
-                  tooltip: playing ? 'Pausa' : 'Play',
-                  onPressed: onPlayPause,
-                  child: Icon(
-                    playing ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                    color: Colors.white,
-                    size: 34,
-                  ),
-                ),
-              if (!isLive)
-                _SkipButton(
-                  seconds: skipSeconds,
-                  forward: true,
-                  onPressed: onSkipForward,
-                ),
-              // One-tap next episode: the in-bar fallback for when the floating
-              // "Prossimo episodio" isn't showing (not near the end).
-              if (onNextEpisode != null)
-                PlayerButton(
-                  tooltip: 'Prossimo episodio',
-                  onPressed: onNextEpisode!,
-                  child: const Icon(Icons.skip_next, color: Colors.white, size: 30),
-                ),
-              // On Android the hardware keys (phone/remote) drive the system
-              // volume, so the in-app mute + slider only exist on desktop.
-              if (showVolume) ...[
-                const SizedBox(width: 4),
-                PlayerButton(
-                  tooltip: volume > 0 ? 'Muto' : 'Riattiva audio',
-                  onPressed: onMute,
-                  child: Icon(
-                    volume > 0 ? Icons.volume_up : Icons.volume_off,
-                    color: Colors.white,
-                  ),
-                ),
-                SizedBox(
-                  width: 110,
-                  child: Slider(
-                    value: volume.clamp(0, 100),
-                    max: 100,
-                    onChanged: onVolume,
-                  ),
-                ),
-                SizedBox(
-                  width: 44,
-                  child: Text(
-                    '${volume.round()}%',
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-              const Spacer(),
-              // Speed and subtitles are DROPDOWNS, not cycle buttons: you pick
-              // the value you want instead of pressing OK until it comes round.
-              // GlassDropdown is the TV-ready one — ring on the trigger, ring
-              // on every entry, and the focus lands on the CURRENT value when
-              // the menu opens (see glass_dropdown.dart).
-              //
-              // Speed only makes sense for on-demand content, not live.
-              if (!isLive)
-                PlayerMenuButton<double>(
-                  tooltip: 'Velocità',
-                  value: kPlaybackSpeeds.contains(rate) ? rate : 1.0,
-                  onSelected: onRate,
-                  entries: [
-                    for (final s in kPlaybackSpeeds)
-                      PlayerMenuEntry(value: s, label: formatSpeed(s)),
-                  ],
-                  child: Text(
-                    formatSpeed(rate),
-                    style: const TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              PlayerMenuButton<String>(
-                tooltip: 'Sottotitoli',
-                value: !subtitlesOn
-                    ? _off
-                    : subtitleTracks.isEmpty
-                        ? _on
-                        : currentSubtitleId ?? _on,
-                onSelected: (v) => switch (v) {
-                  _off => onSubtitlesChanged(false),
-                  _on => onSubtitlesChanged(true),
-                  _ => onSelectSubtitle?.call(v),
-                },
-                entries: [
-                  const PlayerMenuEntry(value: _off, label: 'Sottotitoli off'),
-                  if (subtitleTracks.isEmpty)
-                    const PlayerMenuEntry(value: _on, label: 'Sottotitoli on')
-                  else
-                    for (final (i, label) in subtitleLabels(subtitleTracks).indexed)
-                      PlayerMenuEntry(value: subtitleTracks[i].id, label: label),
-                ],
-                child: Icon(
-                  subtitlesOn ? Icons.subtitles : Icons.subtitles_off_outlined,
-                  color: subtitlesOn ? Colors.white : Colors.white54,
-                ),
-              ),
-              // Audio-track / language selector (only when there is a choice).
-              if (audioTracks.length > 1)
-                _AudioMenuButton(
-                  tracks: audioTracks,
-                  currentAudioId: currentAudioId,
-                  onSelected: onSelectAudio,
-                ),
-              PlayerButton(
-                tooltip: 'Rapporto d\'aspetto',
-                onPressed: onAspect,
+          // Finestra stretta o testo ingrandito: i comandi si rimpiccioliscono
+          // quanto basta. Prima quelli in fondo a destra uscivano dal bordo.
+          LayoutBuilder(
+            builder: (context, box) => FittedBox(
+              fit: BoxFit.scaleDown,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: box.maxWidth),
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
-                    const SizedBox(width: 6),
-                    Text(
-                      aspect.label,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                    ),
+                    Row(mainAxisSize: MainAxisSize.min, children: _left()),
+                    Row(mainAxisSize: MainAxisSize.min, children: _right()),
                   ],
                 ),
               ),
-              // "Prossimo episodio" is NOT here: it lives only as the floating
-              // shortcut over the video (user request — it was a duplicate).
-            ],
+            ),
           ),
           ],
         ),
       ),
     );
   }
+
+  List<Widget> _left() => [
+        // Live channel list opener, at the bottom-left of the controls box.
+        if (onChannelList != null)
+          _ListButton(
+            // Live has no play/pause, so this is the main control.
+            focusNode: isLive ? primaryFocusNode : null,
+            icon: channelListOpen ? Icons.close : Icons.playlist_play,
+            label: 'Canali',
+            onPressed: onChannelList!,
+          ),
+        // Series episode list opener (bottom-left, mirrors "Canali").
+        if (onEpisodeList != null)
+          _ListButton(
+            icon: episodeListOpen ? Icons.close : Icons.video_library_outlined,
+            label: 'Episodi',
+            onPressed: onEpisodeList!,
+          ),
+        // Live streams can't be paused nor scrubbed.
+        if (!isLive) ...[
+          _SkipButton(seconds: skipSeconds, forward: false, onPressed: onSkipBack),
+          PlayerButton(
+            focusNode: primaryFocusNode,
+            tooltip: playing ? 'Pausa' : 'Play',
+            onPressed: onPlayPause,
+            child: Icon(
+              playing ? Icons.pause_circle_filled : Icons.play_circle_filled,
+              color: Colors.white,
+              size: 34,
+            ),
+          ),
+          _SkipButton(seconds: skipSeconds, forward: true, onPressed: onSkipForward),
+        ],
+        // One-tap next episode: the in-bar fallback for when the floating
+        // "Prossimo episodio" isn't showing (not near the end).
+        if (onNextEpisode != null)
+          PlayerButton(
+            tooltip: 'Prossimo episodio',
+            onPressed: onNextEpisode!,
+            child: const Icon(Icons.skip_next, color: Colors.white, size: 30),
+          ),
+        // On Android the hardware keys (phone/remote) drive the system volume,
+        // so the in-app mute + slider only exist on desktop.
+        if (showVolume) ...[
+          const SizedBox(width: 4),
+          PlayerButton(
+            tooltip: volume > 0 ? 'Muto' : 'Riattiva audio',
+            onPressed: onMute,
+            child: Icon(
+              volume > 0 ? Icons.volume_up : Icons.volume_off,
+              color: Colors.white,
+            ),
+          ),
+          SizedBox(
+            width: 110,
+            child: Slider(value: volume.clamp(0, 100), max: 100, onChanged: onVolume),
+          ),
+          SizedBox(
+            width: 44,
+            child: Text(
+              '${volume.round()}%',
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ];
+
+  /// Speed, subtitles and audio are DROPDOWNS, not cycle buttons: you pick the
+  /// value you want instead of pressing OK until it comes round.
+  List<Widget> _right() {
+    final audio = [
+      for (final t in audioTracks) (id: t.id, language: t.language, title: t.title),
+    ];
+    return [
+      // Speed only makes sense for on-demand content, not live.
+      if (!isLive)
+        PlayerMenuButton<double>(
+          tooltip: 'Velocità',
+          value: kPlaybackSpeeds.contains(rate) ? rate : 1.0,
+          onMenu: onMenu,
+          onSelected: onRate,
+          entries: [
+            for (final s in kPlaybackSpeeds)
+              GlassDropdownEntry(value: s, label: formatSpeed(s)),
+          ],
+          child: Text(
+            formatSpeed(rate),
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          ),
+        ),
+      PlayerMenuButton<String>(
+        tooltip: 'Sottotitoli',
+        value: !subtitlesOn
+            ? _off
+            : subtitleTracks.isEmpty
+                ? _on
+                : currentSubtitleId ?? _on,
+        onMenu: onMenu,
+        onSelected: (v) => switch (v) {
+          _off => onSubtitlesChanged(false),
+          _on => onSubtitlesChanged(true),
+          _ => onSelectSubtitle?.call(v),
+        },
+        entries: [
+          const GlassDropdownEntry(value: _off, label: 'Sottotitoli off'),
+          if (subtitleTracks.isEmpty)
+            const GlassDropdownEntry(value: _on, label: 'Sottotitoli on')
+          else
+            for (final (i, label) in trackLabels(subtitleTracks).indexed)
+              GlassDropdownEntry(value: subtitleTracks[i].id, label: label),
+        ],
+        child: Icon(
+          subtitlesOn ? Icons.subtitles : Icons.subtitles_off_outlined,
+          color: subtitlesOn ? Colors.white : Colors.white54,
+        ),
+      ),
+      // Audio-track / language selector (only when there is a choice).
+      if (audio.length > 1)
+        PlayerMenuButton<String?>(
+          tooltip: 'Lingua audio',
+          value: currentAudioId,
+          onMenu: onMenu,
+          onSelected: (id) => onSelectAudio(audioTracks.firstWhere((t) => t.id == id)),
+          entries: [
+            for (final (i, label) in trackLabels(audio).indexed)
+              GlassDropdownEntry(value: audio[i].id, label: label),
+          ],
+          child: const Icon(Icons.multitrack_audio, color: Colors.white),
+        ),
+      PlayerButton(
+        tooltip: 'Rapporto d\'aspetto',
+        onPressed: onAspect,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
+            const SizedBox(width: 6),
+            Text(aspect.label, style: const TextStyle(color: Colors.white, fontSize: 13)),
+          ],
+        ),
+      ),
+    ];
+  }
+}
+
+/// "Canali" / "Episodi": apre e chiude l'elenco sopra il video.
+class _ListButton extends StatelessWidget {
+  const _ListButton({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.focusNode,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) => PlayerButton(
+        focusNode: focusNode,
+        onPressed: onPressed,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.white, size: 22),
+            const SizedBox(width: 6),
+            Text(label,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      );
 }
 
 class _SkipButton extends StatelessWidget {
@@ -898,24 +839,15 @@ class PlayerRootFocus extends StatelessWidget {
   }
 }
 
-/// One choice in a [PlayerMenuButton].
-class PlayerMenuEntry<T> {
-  const PlayerMenuEntry({required this.value, required this.label});
-
-  final T value;
-  final String label;
-}
-
 /// A compact player control that opens a **dropdown** instead of cycling
 /// through values (user request for speed and subtitles: "deve essere un menu
 /// a tendina, ricordati il focus").
 ///
 /// The trigger stays icon-sized so the controls bar doesn't overflow — a
-/// full-width dropdown in that Row blew the layout on a TV screen. Every entry
-/// is a [TvFocusable] (visible ring, OK activates) and the menu **opens with
-/// the focus on the current value**, so a remote can go straight up or down
-/// from where it already is.
-class PlayerMenuButton<T> extends StatefulWidget {
+/// full-width dropdown in that Row blew the layout on a TV screen. The menu
+/// **opens with the focus on the current value** (see [GlassMenu]), so a remote
+/// can go straight up or down from where it already is.
+class PlayerMenuButton<T> extends StatelessWidget {
   const PlayerMenuButton({
     super.key,
     required this.tooltip,
@@ -923,77 +855,27 @@ class PlayerMenuButton<T> extends StatefulWidget {
     required this.entries,
     required this.onSelected,
     required this.child,
+    this.onMenu,
   });
 
   final String tooltip;
   final T value;
-  final List<PlayerMenuEntry<T>> entries;
+  final List<GlassDropdownEntry<T>> entries;
   final ValueChanged<T> onSelected;
 
   /// What the trigger shows (an icon, or the current speed).
   final Widget child;
 
-  @override
-  State<PlayerMenuButton<T>> createState() => _PlayerMenuButtonState<T>();
-}
-
-class _PlayerMenuButtonState<T> extends State<PlayerMenuButton<T>> {
-  final _controller = MenuController();
+  /// Vedi [GlassMenu.onMenu].
+  final ValueChanged<MenuController?>? onMenu;
 
   @override
-  Widget build(BuildContext context) {
-    // Autofocus has to land somewhere: the current value, else the first.
-    final focusValue = widget.entries.any((e) => e.value == widget.value)
-        ? widget.value
-        : (widget.entries.isEmpty ? null : widget.entries.first.value);
-
-    return MenuAnchor(
-      controller: _controller,
-      consumeOutsideTap: true,
-      style: MenuStyle(
-        backgroundColor: const WidgetStatePropertyAll(Color(0xF01C1C1E)),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        elevation: const WidgetStatePropertyAll(8),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: AppColors.glassBorder),
-          ),
-        ),
-        padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(vertical: 6, horizontal: 4)),
-      ),
-      menuChildren: [
-        for (final e in widget.entries)
-          TvFocusable(
-            borderRadius: 10,
-            autofocus: e.value == focusValue,
-            onTap: () {
-              _controller.close();
-              widget.onSelected(e.value);
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.check,
-                    size: 18,
-                    color: e.value == widget.value ? Colors.white : Colors.transparent,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(e.label, style: const TextStyle(color: Colors.white)),
-                ],
-              ),
-            ),
-          ),
-      ],
-      builder: (context, controller, _) => PlayerButton(
-        tooltip: widget.tooltip,
-        onPressed: () => controller.isOpen ? controller.close() : controller.open(),
-        child: widget.child,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => GlassMenu<T>(
+        value: value,
+        entries: entries,
+        onSelected: onSelected,
+        onMenu: onMenu,
+        builder: (toggle) =>
+            PlayerButton(tooltip: tooltip, onPressed: toggle, child: child),
+      );
 }

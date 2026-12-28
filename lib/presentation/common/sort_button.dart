@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/catalog_sort.dart';
-import '../screens/player/player_controls.dart' show PlayerMenuButton, PlayerMenuEntry;
+import '../screens/player/player_controls.dart' show PlayerMenuButton;
+import 'glass_dropdown.dart';
 
 /// "Ordina" nella barra dei cataloghi.
 class SortButton extends ConsumerWidget {
@@ -16,7 +17,7 @@ class SortButton extends ConsumerWidget {
         value: ref.watch(provider),
         onSelected: ref.read(provider.notifier).set,
         entries: [
-          for (final s in CatalogSort.values) PlayerMenuEntry(value: s, label: s.label),
+          for (final s in CatalogSort.values) GlassDropdownEntry(value: s, label: s.label),
         ],
         child: const Icon(Icons.sort, color: Colors.white),
       );

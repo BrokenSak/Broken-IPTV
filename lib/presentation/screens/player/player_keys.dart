@@ -18,8 +18,11 @@ enum PlayerKeyAction {
   /// focus traversal. Closing is Back's job (and the auto-hide timer's).
   pokeAndPass,
 
-  /// Desktop keyboard media controls (space / arrows) — see [playerKeyAction].
+  /// Desktop keyboard (space / arrows) and the remote's own media keys — see
+  /// [playerKeyAction].
   playPause,
+  play,
+  pause,
   seekForward,
   seekBackward,
 
@@ -28,6 +31,11 @@ enum PlayerKeyAction {
   /// Windows anyway (suppressed in app.dart).
   volumeUp,
   volumeDown,
+
+  /// Windows: M, F / F11, Esc.
+  mute,
+  fullscreen,
+  escape,
 }
 
 /// Volume keys belong to the OS — the player must never react to them.
@@ -73,29 +81,55 @@ bool isSelectKey(LogicalKeyboardKey k) =>
 /// Otherwise: once the controls are up every key belongs to them (OK presses
 /// the focused button, arrows traverse); when hidden, any key reveals them.
 /// There is no "close" here — that's Back's job and the inactivity timer's.
+///
+/// [isRepeat] = tasto tenuto premuto: vale solo per volume e spostamenti.
 PlayerKeyAction playerKeyAction({
   required LogicalKeyboardKey key,
   required bool isKeyDown,
   required bool controlsVisible,
+  bool isRepeat = false,
   bool isDesktop = false,
   bool isLive = false,
 }) {
+  // Su Windows Esc non è l'Indietro di nessuno: chiude ciò che è aperto sopra
+  // il video, mai il video.
+  if (isDesktop && key == LogicalKeyboardKey.escape && isKeyDown) {
+    return PlayerKeyAction.escape;
+  }
   // Volume is the OS's, Back is the navigator's. Never ours, in any state.
   if (isVolumeKey(key) || isBackKey(key)) return PlayerKeyAction.ignore;
-  if (!isKeyDown) return PlayerKeyAction.ignore;
 
-  if (isDesktop) {
-    if (key == LogicalKeyboardKey.arrowUp) return PlayerKeyAction.volumeUp;
-    if (key == LogicalKeyboardKey.arrowDown) return PlayerKeyAction.volumeDown;
+  if (isKeyDown || isRepeat) {
+    if (isDesktop) {
+      if (key == LogicalKeyboardKey.arrowUp) return PlayerKeyAction.volumeUp;
+      if (key == LogicalKeyboardKey.arrowDown) return PlayerKeyAction.volumeDown;
+    }
     if (!isLive) {
-      if (key == LogicalKeyboardKey.space) return PlayerKeyAction.playPause;
-      if (key == LogicalKeyboardKey.arrowRight) {
+      if (key == LogicalKeyboardKey.mediaFastForward ||
+          (isDesktop && key == LogicalKeyboardKey.arrowRight)) {
         return PlayerKeyAction.seekForward;
       }
-      if (key == LogicalKeyboardKey.arrowLeft) {
+      if (key == LogicalKeyboardKey.mediaRewind ||
+          (isDesktop && key == LogicalKeyboardKey.arrowLeft)) {
         return PlayerKeyAction.seekBackward;
       }
     }
+  }
+  if (!isKeyDown) return PlayerKeyAction.ignore;
+
+  if (isDesktop) {
+    if (key == LogicalKeyboardKey.keyM) return PlayerKeyAction.mute;
+    if (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.f11) {
+      return PlayerKeyAction.fullscreen;
+    }
+  }
+  if (!isLive) {
+    if (key == LogicalKeyboardKey.mediaPlayPause ||
+        (isDesktop && key == LogicalKeyboardKey.space)) {
+      return PlayerKeyAction.playPause;
+    }
+    if (key == LogicalKeyboardKey.mediaPlay) return PlayerKeyAction.play;
+    if (key == LogicalKeyboardKey.mediaPause) return PlayerKeyAction.pause;
   }
 
   if (!controlsVisible) return PlayerKeyAction.revealControls;

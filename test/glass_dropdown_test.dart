@@ -90,6 +90,74 @@ void main() {
     });
   });
 
+  group('elenco lungo', () {
+    setUp(() => TvFocusable.debugDpadOverride = true);
+    tearDown(() => TvFocusable.debugDpadOverride = null);
+
+    Widget page({required int value, required int count}) => MaterialApp(
+          theme: AppTheme.dark,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      body: ListView(
+                        children: [
+                          GlassDropdown<int>(
+                            value: value,
+                            onChanged: (_) {},
+                            items: [
+                              for (var i = 0; i < count; i++)
+                                GlassDropdownEntry(value: i, label: 'Categoria $i'),
+                            ],
+                          ),
+                          const SizedBox(height: 3000, child: Text('pagina')),
+                        ],
+                      ),
+                    ),
+                  )),
+                  child: const Text('entra'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('si apre sulla voce scelta, non in cima', (tester) async {
+      await tester.pumpWidget(page(value: 70, count: 90));
+      await tester.tap(find.text('entra'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Categoria 70'));
+      await tester.pumpAndSettle();
+
+      final entry = tester.getRect(find.text('Categoria 70').last);
+      final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+      expect(entry.top > 0 && entry.bottom < screen.height, isTrue, reason: '$entry');
+      expect(find.text('Categoria 69').hitTestable(), findsOneWidget);
+      // La pagina sotto non si è mossa.
+      expect(tester.getTopLeft(find.byType(GlassDropdown<int>)).dy, 0);
+    });
+
+    testWidgets('Indietro chiude la tendina, e solo dopo la pagina', (tester) async {
+      await tester.pumpWidget(page(value: 2, count: 5));
+      await tester.tap(find.text('entra'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Categoria 2'));
+      await tester.pumpAndSettle();
+      expect(find.text('Categoria 4'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Categoria 4'), findsNothing);
+      expect(find.text('pagina'), findsOneWidget, reason: 'la pagina è ancora lì');
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('entra'), findsOneWidget);
+    });
+  });
+
   group('mouse/touch (no D-pad)', () {
     setUp(() => TvFocusable.debugDpadOverride = false);
     tearDown(() => TvFocusable.debugDpadOverride = null);

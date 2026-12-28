@@ -35,7 +35,7 @@ void main() {
     const eng = (id: '5', language: 'eng', title: 'SDH');
 
     test('etichette distinte', () {
-      expect(subtitleLabels([forced, ita, eng, eng]),
+      expect(trackLabels([forced, ita, eng, eng]),
           ['Italiano (forzati)', 'Italiano', 'Inglese', 'Inglese 2']);
       expect(trackLabel((id: '7', language: null, title: null)), 'Traccia 7');
     });
@@ -45,6 +45,29 @@ void main() {
       expect(preferredSubtitle([forced, ita, eng], 'Inglese'), '5');
       expect(preferredSubtitle([forced, eng], null), '3');
       expect(preferredSubtitle([eng], null), isNull);
+    });
+  });
+
+  group('audio', () {
+    const eng = (id: '1', language: 'eng', title: 'Dolby Digital 5.1');
+    const ita = (id: '2', language: 'ita', title: 'Stereo');
+    const comment = (id: '3', language: 'ita', title: 'Commento del regista');
+    const onlyTitle = (id: '4', language: null, title: 'Audio Italiano AC3');
+    const nothing = (id: '5', language: null, title: 'Digital');
+
+    test('parte in italiano, per lingua o per nome intero', () {
+      expect(preferredAudio([eng, ita]), '2');
+      expect(preferredAudio([eng, onlyTitle]), '4');
+      expect(preferredAudio([eng, nothing]), isNull, reason: '«Digital» contiene «ita»');
+      expect(preferredAudio([comment, ita]), '2');
+      expect(preferredAudio([eng, comment]), '3');
+    });
+
+    test('la scelta fatta a mano regge a una caduta e all\'episodio dopo', () {
+      expect(preferredAudio([eng, ita], chosen: eng), '1');
+      const other = (id: '7', language: 'en', title: null);
+      expect(preferredAudio([ita, other], chosen: eng), '7');
+      expect(preferredAudio([ita, nothing], chosen: eng), '2');
     });
   });
 

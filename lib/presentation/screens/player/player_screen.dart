@@ -16,6 +16,7 @@ import '../../../core/pip.dart';
 import '../../../core/playback_activity.dart';
 import '../../../data/models/series_item.dart';
 import '../../../data/models/watch_progress.dart';
+import '../../../data/services/m3u_parser.dart' show splitStreamUrl;
 import '../../../state/live_providers.dart';
 import '../../../core/ui_mode.dart';
 import 'channel_list_overlay.dart';
@@ -37,6 +38,8 @@ final double _volumeBoost = Platform.isAndroid ? 1.0 : 1.5;
 /// How far one press of ↑/↓ moves the 0–100 volume on Windows.
 const double _volumeKeyStep = 5;
 
+/// Quanto si aspetta un altro tasto prima di spostarsi davvero.
+const _seekPause = Duration(milliseconds: 250);
 
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({
@@ -187,15 +190,65 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   String? _currentAudioId;
   bool _autoAudioApplied = false;
 
+  /// L'audio scelto a mano: vale anche dopo una caduta e all'episodio dopo.
+  TrackInfo? _audioChoice;
+
   List<SubtitleTrack> _subtitleTracks = const [];
   String? _currentSubtitleId;
   bool _autoSubtitleApplied = false;
+  bool _imageSubtitles = false;
 
-  int? _pendingResumeMs;
+  /// Ce ne sono di un formato che il motore non sa leggere.
+  bool _unreadableSubtitles = false;
 
-  /// L'ultimo punto davvero raggiunto, null all'inizio di ogni contenuto.
-  int? _lastGoodMs;
+  /// Cresce a ogni apertura. Finché [_loading] è vero, posizione, durata, fine
+  /// ed errori che arrivano sono ancora del video di **prima**: presi per
+  /// buoni, l'episodio nuovo partiva dal minuto di quello vecchio.
+  int _openings = 0;
+  bool _loading = true;
+
+  /// L'apertura in corso ha mostrato qualcosa, ed è anche andata avanti.
+  bool _started = false;
+  bool _progressed = false;
+
+  /// Dove si è arrivati: da qui si riparte se lo stream cade, e questo finisce
+  /// in "Continua a guardare". All'apertura è già il punto di ripresa, durante
+  /// uno spostamento già quello d'arrivo.
+  int _pointMs = 0;
+  int _openedAtMs = 0;
   int _lastSavedMs = 0;
+
+  /// Sotto questo punto non si salva. Alcuni server non permettono di partire
+  /// da metà: il video ricomincia da zero, e dopo dieci secondi quello zero
+  /// avrebbe preso il posto del punto vero.
+  int _keepPointMs = 0;
+
+  /// La ripresa l'ha chiesta chi guarda: si offre "Ricomincia da capo".
+  bool _offerRestart = false;
+
+  /// È finito davvero: Play lo fa ricominciare.
+  bool _ended = false;
+  Duration? _lastDrop;
+
+  /// Dove si sta andando, null se non c'è uno spostamento in corso.
+  Duration? _seekTarget;
+  DateTime? _seekSentAt;
+  Timer? _seekTimer;
+
+  /// Il server tiene aperto il collegamento senza mandare più niente.
+  Timer? _stallTimer;
+  Duration? _stallPosition;
+  int _stallTicks = 0;
+  static const _stallCheck = Duration(seconds: 5);
+
+  /// App in secondo piano. Solo Android: su Windows la finestra ridotta a icona
+  /// non arriva a questo stato, e l'audio continua.
+  bool _background = false;
+  bool _reopenOnReturn = false;
+  late final AppLifecycleListener _lifecycle;
+
+  /// La tendina aperta (velocità, sottotitoli, audio, categorie), se c'è.
+  MenuController? _openMenu;
 
   // Cached at init so the final save in dispose() never touches `ref` (using
   // `ref` during dispose can throw — which previously aborted teardown on
@@ -224,6 +277,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   bool get _isVod => widget.vodId != null;
   bool get _isLive => widget.isLive;
 
+  /// Un file scaricato: niente rete, niente da ricollegare.
+  bool get _isLocal => !_currentUrl.contains('://');
+
+  /// È caduto e fra poco si ricollega.
+  bool get _waitingRetry => _retryTimer?.isActive ?? false;
+
+  /// Sta andando: né in pausa, né finito, né in errore.
+  bool get _running => _playing && !_ended && _error == null;
+
   @override
   void initState() {
     super.initState();
@@ -249,7 +311,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _currentEpisodeId = widget.episodeId;
     _currentEpisodeLabel = widget.episodeLabel;
     _currentStreamId = widget.streamId;
-    _pendingResumeMs = widget.resumeMs > 0 ? widget.resumeMs : null;
+    _pointMs = widget.resumeMs;
+    _offerRestart = widget.resumeMs > 0;
     _watchProgress = ref.read(watchProgressProvider.notifier);
     // Cached for the same reason as _watchProgress: dispose() must not touch
     // `ref` (it can throw and abort teardown).
@@ -275,7 +338,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
     _subscriptions.addAll([
       _player.stream.error.listen((message) {
-        if (mounted) _handlePlaybackError(message);
+        if (mounted && !_loading) _onStreamError(message);
+      }),
+      _player.stream.completed.listen((completed) {
+        if (mounted && !_loading && completed) _onStreamEnd();
       }),
       _player.stream.buffering.listen((buffering) {
         if (mounted) setState(() => _buffering = buffering);
@@ -290,28 +356,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (mounted) setState(() => _playing = playing);
       }),
       _player.stream.position.listen((position) {
-        if (mounted) setState(() => _position = position);
-        if (_reconnect.advanced(position) && _reconnecting && mounted) {
-          setState(() => _reconnecting = false);
-        }
-        // Dove si era davvero, per tornarci se lo stream cade.
-        if (_pendingResumeMs == null && position > Duration.zero) {
-          _lastGoodMs = position.inMilliseconds;
-        }
-        _maybeSaveProgress();
+        if (mounted && !_loading) _onPosition(position);
       }),
       _player.stream.duration.listen((duration) {
-        if (mounted) setState(() => _duration = duration);
-        // Seek to the saved resume point once the media is ready, then flash
-        // the "Ricomincia da capo" shortcut for a few seconds.
-        if (_pendingResumeMs != null && duration.inMilliseconds > 0) {
-          final target = _pendingResumeMs!;
-          _pendingResumeMs = null;
-          if (target < duration.inMilliseconds - 5000) {
-            _player.seek(Duration(milliseconds: target));
-            _flashRestart();
-          }
-        }
+        if (!mounted || _loading) return;
+        // Sulla diretta cresce di continuo e non si mostra: niente ridisegni.
+        final changed = !_isLive && duration.inSeconds != _duration.inSeconds;
+        _duration = duration;
+        if (changed) setState(() {});
       }),
       _player.stream.volume.listen((volume) {
         // mpv reports the boosted value: bring it back to the 0–100 UI scale.
@@ -322,15 +374,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       // pick up the available audio tracks (auto-selecting Italian) each time
       // the track list changes.
       _player.stream.tracks.listen((tracks) {
+        if (!mounted || _loading) return;
         if (!_subtitlesOn) _player.setSubtitleTrack(SubtitleTrack.no());
-        final subtitles =
-            tracks.subtitle.where((s) => s.id != 'auto' && s.id != 'no').toList();
-        if (mounted) setState(() => _subtitleTracks = subtitles);
+        final subtitles = tracks.subtitle.where((s) => s.id != 'auto' && s.id != 'no');
+        setState(() {
+          _subtitleTracks = subtitles
+              .where((s) => !unreadableSubtitleCodecs.contains(s.codec))
+              .toList();
+          _unreadableSubtitles = subtitles.length > _subtitleTracks.length;
+          _audioTracks = tracks.audio.where((a) => a.id != 'auto' && a.id != 'no').toList();
+        });
+        _drawImageSubtitles();
         _maybeApplySubtitle();
-        final audios =
-            tracks.audio.where((a) => a.id != 'auto' && a.id != 'no').toList();
-        if (mounted) setState(() => _audioTracks = audios);
-        _maybeApplyItalianAudio(audios);
+        _maybeApplyAudio();
       }),
       _player.stream.track.listen((track) {
         if (!mounted) return;
@@ -338,16 +394,25 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           _currentAudioId = track.audio.id;
           _currentSubtitleId = track.subtitle.id;
         });
+        _drawImageSubtitles();
       }),
     ]);
 
     final url = widget.streamUrl;
     if (url != null) {
-      _open(url);
+      unawaited(_open(url));
     } else {
       _error = 'Nessuno stream da riprodurre.';
     }
     _scheduleHide();
+    _stallTimer = Timer.periodic(_stallCheck, (_) => _checkStall());
+    _lifecycle = AppLifecycleListener(
+      // Prima che l'app si sospenda: lì parte la sincronizzazione, e su una TV
+      // il processo può non tornare più.
+      onHide: () => _maybeSaveProgress(force: true),
+      onPause: _onBackground,
+      onResume: _onReturn,
+    );
 
     // Phone only: allow Picture-in-Picture while a video is playing — pressing
     // Home drops into a floating window instead of just backgrounding. Never on
@@ -389,11 +454,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _restartFromStart() {
     _restartTimer?.cancel();
     if (mounted) setState(() => _showRestart = false);
-    _player.seek(Duration.zero);
+    _seekTo(Duration.zero);
   }
 
-  void _open(String url) {
+  /// Apre [url] da [_pointMs] (la diretta non ha un punto).
+  Future<void> _open(String url) async {
+    final opening = ++_openings;
+    _cancelSeek();
     _currentUrl = url;
+    _loading = true;
+    _started = false;
+    _progressed = false;
+    _ended = false;
+    _openedAtMs = _isLive ? 0 : _pointMs;
+    _stallTicks = 0;
     _autoAudioApplied = false;
     _autoSubtitleApplied = false;
     _restartTimer?.cancel();
@@ -401,32 +475,123 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _error = null;
       _buffering = true;
       _showRestart = false;
+      _position = Duration(milliseconds: _openedAtMs);
     });
-    _player.open(Media(url));
+    final (address, headers) =
+        _isLocal ? (url, const <String, String>{}) : splitStreamUrl(url);
+    final opened = _player.open(Media(
+      address,
+      httpHeaders: headers.isEmpty ? null : headers,
+      // Partire da zero e spostarsi dopo erano due collegamenti al pannello, e
+      // in mezzo una posizione falsa che poteva finire salvata.
+      start: _openedAtMs > 0 ? Duration(milliseconds: _openedAtMs) : null,
+    ));
     _player.setRate(_rate);
     // Apply the remembered volume to the new media.
     _applyVolume(_volume);
     if (!_subtitlesOn) _player.setSubtitleTrack(SubtitleTrack.no());
+    await opened;
+    if (mounted && opening == _openings) _loading = false;
+  }
+
+  void _onPosition(Duration position) {
+    final ms = position.inMilliseconds;
+    if (!_started) _onStarted(ms);
+    final target = _seekTarget;
+    if (target != null) {
+      // Finché lo spostamento non è arrivato, queste sono le posizioni di prima.
+      final sent = _seekSentAt;
+      if (sent == null) return;
+      final arrived = (position - target).abs() < const Duration(seconds: 2);
+      if (!arrived && DateTime.now().difference(sent) < const Duration(seconds: 3)) return;
+      if (arrived) _keepPointMs = 0;
+      _cancelSeek();
+    }
+    if (_reconnect.advanced(position)) _lastDrop = null;
+    if ((ms - _openedAtMs).abs() > 1500) _progressed = true;
+    if (ms > 0) _pointMs = ms;
+    // Il motore ne manda una per fotogramma: a schermo cambia ogni secondo, e
+    // sulla diretta mai.
+    final changed = !_isLive && position.inSeconds != _position.inSeconds;
+    _position = position;
+    if (changed) setState(() {});
+    _maybeSaveProgress();
+  }
+
+  /// La prima posizione di un'apertura: si vede qualcosa.
+  void _onStarted(int ms) {
+    _started = true;
+    if (_reconnecting) setState(() => _reconnecting = false);
+    if (_openedAtMs < kMinResumeMs) return;
+    if (ms < 5000) {
+      _keepPointMs = _openedAtMs;
+      _say('Questo video non si può riprendere da metà: riparte dall\'inizio.');
+    } else if (_offerRestart) {
+      _flashRestart();
+    }
+    _offerRestart = false;
+  }
+
+  void _onStreamError(String message) {
+    if (isSeekRefused(message)) {
+      // All'apertura se ne accorge [_onStarted], dal punto da cui parte.
+      if (_started && _seekTarget != null) {
+        _cancelSeek();
+        _say('Questo video non permette di andare avanti e indietro.');
+      }
+      return;
+    }
+    // Partito il video, un errore non è una caduta: se si ferma davvero il
+    // motore lo annuncia come fine del flusso.
+    if (_started || isHarmlessStreamError(message)) return;
+    _onDrop();
+  }
+
+  void _onStreamEnd() {
+    if (_isLive) {
+      _onDrop();
+      return;
+    }
+    final position = Duration(milliseconds: _pointMs);
+    switch (streamEnd(
+      position: position,
+      duration: _duration,
+      isLocal: _isLocal,
+      lastDrop: _lastDrop,
+    )) {
+      case StreamEnd.dropped:
+        _lastDrop = position;
+        _onDrop();
+      case StreamEnd.truncated:
+        _fail(streamFailureText(isLive: false, isLocal: _isLocal, cut: true));
+      case StreamEnd.finished:
+        // Il punto salvato sta oltre la fine di questo file.
+        if (_openedAtMs > 0 && !_progressed && _lastDrop == null) {
+          _pointMs = 0;
+          unawaited(_open(_currentUrl));
+          return;
+        }
+        setState(() => _ended = true);
+        _maybeSaveProgress(force: true);
+        // Sulle serie resta «Prossimo episodio», a un tasto di distanza.
+        if (!_nextEpisodeDue) _poke();
+    }
   }
 
   /// Auto-reconnect a dropped stream a few times before giving up. For live we
   /// also alternate the container (.ts ↔ .m3u8) as a format fallback, since a
   /// panel may only serve one of them reliably.
-  void _handlePlaybackError(String message) {
+  void _onDrop() {
     // Una caduta sola produce più righe d'errore: valgono un tentativo.
-    if (_retryTimer?.isActive ?? false) return;
-    final delay = _reconnect.next();
+    if (_waitingRetry) return;
+    if (_background) {
+      _reopenOnReturn = true;
+      return;
+    }
+    // Un file che non si apre adesso non si apre nemmeno fra tre secondi.
+    final delay = _isLocal ? null : _reconnect.next();
     if (delay == null) {
-      setState(() {
-        _error = message;
-        _reconnecting = false;
-        _buffering = false;
-      });
-      if (isTvMode()) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _isTopRoute) _retryNode.requestFocus();
-        });
-      }
+      _fail(streamFailureText(isLive: _isLive, isLocal: _isLocal));
       return;
     }
     setState(() {
@@ -437,11 +602,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _retryTimer = Timer(delay, _reopen);
   }
 
+  void _fail(String text) {
+    _cancelSeek();
+    setState(() {
+      _error = text;
+      _reconnecting = false;
+      _buffering = false;
+    });
+    if (!isTvMode()) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Con un elenco aperto il fuoco resta lì: da lì si cambia canale.
+      if (mounted && _isTopRoute && !_channelListOpen && !_episodeListOpen) {
+        _retryNode.requestFocus();
+      }
+    });
+  }
+
   void _retryNow() {
+    _retryTimer?.cancel();
     _reconnect.reset();
+    _liveExt = 'ts';
+    _lastDrop = null;
     setState(() => _reconnecting = true);
     _reopen();
-    _refocusPrimary();
+    _controlsVisible ? _refocusPrimary() : _claimRootFocus();
   }
 
   /// Riapre quello che si stava guardando, dallo stesso punto.
@@ -451,14 +635,68 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       if (_reconnect.tryOtherFormat) _liveExt = _liveExt == 'ts' ? 'm3u8' : 'ts';
       final url = _liveUrl(_currentStreamId!, _liveExt);
       if (url != null && url.isNotEmpty) {
-        _open(url);
+        unawaited(_open(url));
         return;
       }
     }
-    // ⚠️ Senza, il film ripartiva da zero e dopo dieci secondi quello zero
-    // finiva salvato sopra il punto vero.
-    if (!_isLive) _pendingResumeMs ??= _lastGoodMs;
-    _open(_currentUrl);
+    unawaited(_open(_currentUrl));
+  }
+
+  /// Certi server tengono aperto il collegamento e smettono di mandare video
+  /// senza che il motore se ne accorga: la rotella girava per sempre.
+  void _checkStall() {
+    final waiting = _running && !_background && _seekTarget == null && !_waitingRetry;
+    if (!waiting || _position != _stallPosition) {
+      _stallPosition = _position;
+      _stallTicks = 0;
+      return;
+    }
+    _stallTicks++;
+    final limit = Duration(seconds: _isLive && _started ? 20 : 30);
+    if (_stallCheck * _stallTicks < limit) return;
+    _stallTicks = 0;
+    _onDrop();
+  }
+
+  void _onBackground() {
+    _background = true;
+    if (_waitingRetry) {
+      _retryTimer!.cancel();
+      _reopenOnReturn = true;
+    }
+    if (_isLive && _error == null) {
+      // In pausa terrebbe occupato uno dei collegamenti concessi dal pannello,
+      // e al ritorno sarebbe comunque una diretta vecchia.
+      _reopenOnReturn = true;
+      _openings++;
+      _loading = true;
+      unawaited(_player.stop());
+    }
+  }
+
+  void _onReturn() {
+    if (!_background) return;
+    _background = false;
+    final reopen = _reopenOnReturn;
+    _reopenOnReturn = false;
+    // Dopo un fotogramma: se intanto l'app è tornata alla Home (gruppo adulti
+    // richiuso), il lettore non c'è più.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted || _error != null) return;
+        if (reopen) {
+          _retryNow();
+        } else if (!_isLive && !_playing) {
+          _poke();
+        }
+      })
+      ..ensureVisualUpdate();
+  }
+
+  void _say(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
   }
 
   String? _liveUrl(String streamId, String ext) {
@@ -478,7 +716,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     });
     _retryTimer?.cancel();
     _reconnect.reset();
-    _open(url);
+    _audioChoice = null;
+    unawaited(_open(url));
     _poke();
     _refocusPrimary();
   }
@@ -504,13 +743,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return existing?.positionMs;
   }
 
-  void _maybeSaveProgress({bool force = false}) {
+  /// [watched]: visto, anche se non è arrivato proprio in fondo (dai titoli di
+  /// coda si è passati all'episodio dopo).
+  void _maybeSaveProgress({bool force = false, bool watched = false}) {
     if (_isLive || (!_isVod && !_isSeries)) return;
-    // In attesa di tornare al punto giusto: la posizione di adesso non conta.
-    if (_pendingResumeMs != null) return;
-    final pos = _position.inMilliseconds;
     final dur = _duration.inMilliseconds;
     if (dur <= 0) return;
+    final pos = watched || _ended ? dur : _pointMs;
+    if (pos < _keepPointMs) return;
     // Throttle to roughly one write every 5 seconds.
     if (!force && (pos - _lastSavedMs).abs() < 5000) return;
     // ⚠️ THE bug behind "riprende sempre dall'inizio": every save used to
@@ -573,24 +813,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   Future<void> _enterPip() async {
     final ok = await PipService.instance.enter();
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Finestra mobile non disponibile: attivala in Impostazioni Android '
-            '→ App → Broken IPTV → Picture-in-picture.',
-          ),
-        ),
-      );
+      _say('Finestra mobile non disponibile: attivala in Impostazioni Android '
+          '→ App → Broken IPTV → Picture-in-picture.');
     }
   }
 
   void _closeChannelList() {
     setState(() => _channelListOpen = false);
+    _scheduleHide();
     _refocusPrimary();
   }
 
   void _closeEpisodeList() {
     setState(() => _episodeListOpen = false);
+    _scheduleHide();
     _refocusPrimary();
   }
 
@@ -654,10 +890,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     try {
       unawaited(_sync.syncIfChanged());
     } catch (_) {}
+    _lifecycle.dispose();
     _hideTimer?.cancel();
     _mouseTimer?.cancel();
     _retryTimer?.cancel();
     _restartTimer?.cancel();
+    _seekTimer?.cancel();
+    _stallTimer?.cancel();
     _primaryControlNode.dispose();
     _floatingActionNode.dispose();
     _retryNode.dispose();
@@ -678,30 +917,95 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   void _skip(int seconds) {
-    var target = _position.inSeconds + seconds;
-    if (target < 0) target = 0;
-    final maxS = _duration.inSeconds;
-    if (maxS > 0 && target > maxS) target = maxS;
-    _player.seek(Duration(seconds: target));
+    _seekTo(Duration(seconds: _position.inSeconds + seconds));
     _poke();
+  }
+
+  /// A schermo si vede subito dove si arriva; il motore si sposta una volta
+  /// sola, quando i tasti (o il dito sulla barra) si fermano. Ogni spostamento è
+  /// un collegamento nuovo al pannello: tenendo premuta la freccia erano venti
+  /// al secondo.
+  void _seekTo(Duration target) {
+    if (_isLive || _error != null) return;
+    var to = target < Duration.zero ? Duration.zero : target;
+    if (_duration > Duration.zero && to > _duration) to = _duration;
+    _cancelSeek();
+    _pointMs = to.inMilliseconds;
+    setState(() {
+      _seekTarget = to;
+      _position = to;
+    });
+    _seekTimer = Timer(_seekPause, _sendSeek);
+  }
+
+  void _sendSeek() {
+    final to = _seekTarget;
+    if (to == null || !mounted) return;
+    // Sta ancora aprendo, o aspetta di ricollegarsi (allora riparte da
+    // [_pointMs], che è già il punto nuovo).
+    if (_loading || !_started || _waitingRetry) {
+      _seekTimer = Timer(_seekPause, _sendSeek);
+      return;
+    }
+    _seekSentAt = DateTime.now();
+    _player.seek(to);
+    // A fine video il motore è in pausa: chi torna indietro vuole riguardare.
+    if (_ended) {
+      _ended = false;
+      _player.play();
+    }
+  }
+
+  void _cancelSeek() {
+    _seekTimer?.cancel();
+    _seekTarget = null;
+    _seekSentAt = null;
   }
 
   void _scheduleHide() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 5), () {
       // Keep controls (and the bottom-left "Canali"/"Episodi" button) visible
-      // while a list overlay is open, and while paused (you want the play
-      // button).
-      if (mounted && _playing && !_channelListOpen && !_episodeListOpen) {
+      // while a list overlay or a menu is open, and while paused (you want the
+      // play button).
+      if (mounted &&
+          _playing &&
+          !_channelListOpen &&
+          !_episodeListOpen &&
+          _openMenu == null) {
         _hideControls();
       }
     });
   }
 
+  /// Una tendina si è aperta (col suo comando) o chiusa (null).
+  void _onMenu(MenuController? menu) {
+    _openMenu = menu;
+    if (menu == null && mounted) _scheduleHide();
+  }
+
   void _hideControls() {
     _hideTimer?.cancel();
+    _openMenu?.close();
+    // Chiusi i controlli, «Prossimo episodio» torna a prendersi il fuoco.
+    _floatingFocusRequested = false;
     if (_controlsVisible) setState(() => _controlsVisible = false);
     _claimRootFocus();
+  }
+
+  /// Esc su Windows: chiude una cosa alla volta, mai il video.
+  void _closeTopmost() {
+    if (_openMenu != null) {
+      _openMenu!.close();
+    } else if (_channelListOpen) {
+      _closeChannelList();
+    } else if (_episodeListOpen) {
+      _closeEpisodeList();
+    } else if (ref.read(fullscreenProvider)) {
+      unawaited(ref.read(fullscreenProvider.notifier).set(false));
+    } else if (_controlsVisible) {
+      _hideControls();
+    }
   }
 
   /// Put the focus back on the screen-wide key catcher.
@@ -770,6 +1074,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     switch (playerKeyAction(
       key: event.logicalKey,
       isKeyDown: event is KeyDownEvent,
+      isRepeat: event is KeyRepeatEvent,
       controlsVisible: _controlsVisible,
       isDesktop: Platform.isWindows,
       isLive: _isLive,
@@ -785,6 +1090,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       case PlayerKeyAction.playPause:
         _togglePlayPause(); // pokes the controls itself
         return KeyEventResult.handled;
+      case PlayerKeyAction.play:
+        _running ? _poke() : _togglePlayPause();
+        return KeyEventResult.handled;
+      case PlayerKeyAction.pause:
+        _running ? _togglePlayPause() : _poke();
+        return KeyEventResult.handled;
       case PlayerKeyAction.seekForward:
         _skip(skip);
         return KeyEventResult.handled;
@@ -796,6 +1107,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         return KeyEventResult.handled;
       case PlayerKeyAction.volumeDown:
         _nudgeVolume(-_volumeKeyStep);
+        return KeyEventResult.handled;
+      case PlayerKeyAction.mute:
+        _toggleMute();
+        return KeyEventResult.handled;
+      case PlayerKeyAction.fullscreen:
+        unawaited(ref.read(fullscreenProvider.notifier).toggle());
+        return KeyEventResult.handled;
+      case PlayerKeyAction.escape:
+        _closeTopmost();
         return KeyEventResult.handled;
     }
   }
@@ -817,7 +1137,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   void _togglePlayPause() {
-    _player.playOrPause();
+    if (_error != null || _waitingRetry) {
+      _retryNow();
+    } else if (_ended) {
+      // ⚠️ Non `playOrPause`: a fine video riaprirebbe il file dal punto con cui
+      // era stato aperto, non dall'inizio.
+      _pointMs = 0;
+      _offerRestart = false;
+      unawaited(_open(_currentUrl));
+    } else {
+      _player.playOrPause();
+    }
     _poke();
   }
 
@@ -828,6 +1158,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _setSubtitles(bool on) {
     setState(() => _subtitlesOn = on);
     _player.setSubtitleTrack(on ? SubtitleTrack.auto() : SubtitleTrack.no());
+    if (on && _started && _subtitleTracks.isEmpty) {
+      _say(_unreadableSubtitles
+          ? 'I sottotitoli di questo video sono in un formato che non si può leggere.'
+          : 'Questo video non ha sottotitoli.');
+    }
     _poke();
   }
 
@@ -852,40 +1187,60 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _maybeApplySubtitle() {
     if (!_subtitlesOn || _autoSubtitleApplied || _subtitleTracks.isEmpty) return;
     _autoSubtitleApplied = true;
+    // Prima quelli di testo: si leggono meglio e li scrive l'app.
+    final ordered = [
+      ..._subtitleTracks.where((t) => !_isImage(t)),
+      ..._subtitleTracks.where(_isImage),
+    ];
     final id = preferredSubtitle(
-      _subtitleTracks.map(_infoOf).toList(),
+      ordered.map(_infoOf).toList(),
       ref.read(playerSettingsProvider).subtitleLanguage,
     );
     final track = _subtitleTracks.where((t) => t.id == id).firstOrNull;
     if (track != null) _player.setSubtitleTrack(track);
   }
 
+  static bool _isImage(SubtitleTrack t) => imageSubtitleCodecs.contains(t.codec);
+
+  /// ⚠️ I sottotitoli fatti di immagini (DVD, digitale terrestre) li può
+  /// disegnare solo il motore, che di suo ha il disegno spento perché quelli di
+  /// testo li scrive l'app: si sceglievano e non compariva niente.
+  void _drawImageSubtitles() {
+    // Con «auto» ha scelto il motore, e non dice quale.
+    final chosen = _currentSubtitleId == 'auto'
+        ? _subtitleTracks
+        : _subtitleTracks.where((t) => t.id == _currentSubtitleId);
+    final image = chosen.isNotEmpty && chosen.every(_isImage);
+    if (image == _imageSubtitles) return;
+    _imageSubtitles = image;
+    final native = _player.platform;
+    if (native is NativePlayer) {
+      unawaited(native
+          .setProperty('sub-visibility', image ? 'yes' : 'no')
+          .catchError((_) {}));
+    }
+  }
+
+  static TrackInfo _audioInfoOf(AudioTrack t) =>
+      (id: t.id, language: t.language, title: t.title);
+
   void _selectAudio(AudioTrack track) {
+    _audioChoice = _audioInfoOf(track);
     _player.setAudioTrack(track);
     setState(() => _currentAudioId = track.id);
     _poke();
   }
 
-  static bool _isItalianAudio(AudioTrack a) {
-    final lang = (a.language ?? '').toLowerCase();
-    final title = (a.title ?? '').toLowerCase();
-    return lang.startsWith('it') ||
-        lang.contains('ita') ||
-        title.contains('ita') ||
-        title.contains('italian');
-  }
-
-  /// Once per media, prefer the Italian audio track when one is available.
-  void _maybeApplyItalianAudio(List<AudioTrack> audios) {
-    if (_autoAudioApplied || audios.isEmpty) return;
+  /// Once per media: the track picked by hand, else the Italian one.
+  void _maybeApplyAudio() {
+    if (_autoAudioApplied || _audioTracks.isEmpty) return;
     _autoAudioApplied = true;
-    for (final a in audios) {
-      if (_isItalianAudio(a)) {
-        _player.setAudioTrack(a);
-        if (mounted) setState(() => _currentAudioId = a.id);
-        return;
-      }
-    }
+    final id =
+        preferredAudio(_audioTracks.map(_audioInfoOf).toList(), chosen: _audioChoice);
+    final track = _audioTracks.where((a) => a.id == id).firstOrNull;
+    if (track == null) return;
+    _player.setAudioTrack(track);
+    setState(() => _currentAudioId = track.id);
   }
 
   /// Toggle Originale ↔ Riempi and persist it, so the choice is remembered
@@ -926,9 +1281,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return ref.read(seriesDetailProvider(seriesId)).value?.after(_currentEpisodeId);
   }
 
+  /// Titoli di coda: è il momento di proporre l'episodio dopo.
+  bool get _nextEpisodeDue => shouldShowNextEpisode(
+        isSeries: _isSeries,
+        isLive: _isLive,
+        hasNextEpisode: _isSeries && _findNextEpisode() != null,
+        position: _position,
+        duration: _duration,
+        creditsWindow: _creditsWindow,
+      );
+
   void _playNextEpisode() {
     final next = _findNextEpisode();
-    if (next != null) _playEpisode(next);
+    // Su una puntata da venti minuti i titoli di coda cominciano al 93%: senza
+    // segnarla vista restava "lasciata a metà" per sempre.
+    if (next != null) _playEpisode(next, watchedThis: _nextEpisodeDue);
   }
 
   /// Switches playback to [episode] in place — from the floating "Prossimo
@@ -937,16 +1304,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// [resume] restores that episode's own saved position: the list may be
   /// re-opening a half-watched one, so it passes true; the automatic "next
   /// episode" at the end of one starts the following from the beginning.
-  void _playEpisode(Episode episode, {bool resume = false}) {
+  void _playEpisode(Episode episode, {bool resume = false, bool watchedThis = false}) {
     final repo = ref.read(seriesRepositoryProvider).value;
     if (repo == null) return;
-    _maybeSaveProgress(force: true);
-    int? pending;
+    _maybeSaveProgress(force: true, watched: watchedThis);
+    var point = 0;
     if (resume && widget.seriesId != null) {
       final p = _watchProgress.forEpisode(widget.seriesId!, episode.id);
       // Same rule as everywhere else: a finished episode is re-watched from
       // the start, not "resumed" to a point 4 seconds before the end.
-      if (p != null && p.resumable) pending = p.positionMs;
+      if (p != null && p.resumable) point = p.positionMs;
     }
     setState(() {
       _episodeListOpen = false;
@@ -954,15 +1321,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _currentEpisodeLabel = '${episode.episodeNum}. ${episode.title}';
       _title = _currentEpisodeLabel;
       _lastSavedMs = 0;
-      _pendingResumeMs = pending;
-      _lastGoodMs = null;
+      _pointMs = point;
+      _keepPointMs = 0;
+      _offerRestart = point > 0;
+      _lastDrop = null;
       _reconnecting = false;
-      _position = Duration.zero;
       _duration = Duration.zero;
     });
     _retryTimer?.cancel();
     _reconnect.reset();
-    _open(repo.episodeUrl(episode.id, episode.containerExtension));
+    unawaited(_open(repo.episodeUrl(episode.id, episode.containerExtension)));
     _poke();
     _refocusPrimary();
   }
@@ -983,6 +1351,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Gli episodi possono arrivare a video già partito.
+    if (_isSeries) {
+      ref.watch(seriesDetailProvider(widget.seriesId!).select((d) => d.hasValue));
+    }
     final hasNext = _isSeries && _findNextEpisode() != null;
     final aspect = ref.watch(playerSettingsProvider).aspect;
 
@@ -992,14 +1364,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     // Two floating shortcuts (bottom-right, over the video, independent of the
     // controls bar): "Prossimo episodio" near the end, "Ricomincia da capo"
     // just after a resume. They can't coincide (end vs start); next wins.
-    final showNext = shouldShowNextEpisode(
-      isSeries: _isSeries,
-      isLive: _isLive,
-      hasNextEpisode: hasNext,
-      position: _position,
-      duration: _duration,
-      creditsWindow: _creditsWindow,
-    );
+    final showNext = _nextEpisodeDue;
     final overlayOpen = _channelListOpen || _episodeListOpen;
     final showRestart = _showRestart && !showNext;
     // No floating shortcut while a list overlay is open: it would be an extra
@@ -1047,6 +1412,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       canPop: !_channelListOpen && !_episodeListOpen && !_controlsVisible,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_openMenu != null) {
+          _openMenu!.close();
+          return;
+        }
         if (_channelListOpen) {
           _closeChannelList();
           return;
@@ -1139,7 +1508,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           if (_reconnecting) ...[
                             const SizedBox(height: 14),
                             Text(
-                              'Riconnessione… (tentativo ${_reconnect.attempts})',
+                              _reconnect.attempts == 0
+                                  ? 'Riconnessione…'
+                                  : 'Riconnessione… (tentativo ${_reconnect.attempts})',
                               style: const TextStyle(color: Colors.white, fontSize: 13),
                             ),
                           ],
@@ -1172,7 +1543,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       ),
                       const Spacer(),
                       PlayerControlsPanel(
-                        playing: _playing,
+                        playing: _running,
                         isLive: _isLive,
                         channelListOpen: _channelListOpen,
                         onChannelList: _isLive
@@ -1187,6 +1558,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         currentAudioId: _currentAudioId,
                         onSelectAudio: _selectAudio,
                         primaryFocusNode: _primaryControlNode,
+                        onMenu: _onMenu,
                         showVolume: !Platform.isAndroid,
                         position: _position,
                         duration: _duration,
@@ -1200,7 +1572,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         onSkipForward: () => _skip(ref.read(playerSettingsProvider).skipSeconds),
                         onPlayPause: _togglePlayPause,
                         onSeek: (d) {
-                          _player.seek(d);
+                          _seekTo(d);
                           _poke();
                         },
                         onVolume: (v) {
@@ -1241,12 +1613,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               if (_channelListOpen)
                 ChannelListOverlay(
                   currentStreamId: _currentStreamId,
+                  onMenu: _onMenu,
                   onClose: _closeChannelList,
                   onSelect: _switchChannel,
                 ),
               // Series episode list overlay (switch episode / season in place).
               if (_episodeListOpen && widget.seriesId != null)
                 EpisodeListOverlay(
+                  onMenu: _onMenu,
                   seriesId: widget.seriesId!,
                   currentEpisodeId: _currentEpisodeId,
                   fallbackImage: widget.posterUrl,

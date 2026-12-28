@@ -1,0 +1,127 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:broken_iptv/data/models/watch_progress.dart';
+import 'package:broken_iptv/data/repositories/watch_progress_repository.dart';
+import 'package:broken_iptv/presentation/screens/player/player_screen.dart';
+
+import 'support/engine_bench.dart';
+import 'support/mkv.dart';
+
+int? _saved(String vodId) => WatchProgressRepository().get('vod:$vodId')?.positionMs;
+
+Future<void> _leftAt(String vodId, int seconds, int total) =>
+    WatchProgressRepository().save(WatchProgress(
+      kind: WatchKind.vod,
+      vodId: vodId,
+      seriesId: null,
+      episodeId: null,
+      episodeLabel: null,
+      name: 'Film',
+      imageUrl: null,
+      url: '',
+      positionMs: seconds * 1000,
+      durationMs: total * 1000,
+      updatedAt: 1,
+    ));
+
+void main() {
+  engineTests('film', () {
+    testWidgets('riprende dal punto giusto, senza passare dall\'inizio', (t) async {
+      writeMkv('${dir.path}/film.mkv', declared: 600);
+      await openPlayer(
+          t, PlayerScreen(streamUrl: panel.url('film.mkv'), vodId: '1', resumeMs: 300000));
+      var lowest = double.infinity;
+      await until(t, () {
+        final now = engineTime;
+        if (now >= 0 && now < lowest) lowest = now;
+        return now > 301;
+      }, 8);
+      expect(lowest, closeTo(300, 1));
+      expect(shows('Ricomincia da capo'), isTrue);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await closePlayer(t);
+    });
+
+    testWidgets('si interrompe a metà: si ricollega, poi lo dice, e il punto resta',
+        (t) async {
+      writeMkv('${dir.path}/meta.mkv', declared: 600, actual: 65);
+      await _leftAt('2', 61, 600);
+      await openPlayer(
+          t, PlayerScreen(streamUrl: panel.url('meta.mkv'), vodId: '2', resumeMs: 61000));
+      expect(await until(t, () => shows('Riconnessione'), 10), isTrue);
+      expect(await until(t, () => shows('si interrompe qui'), 10), isTrue,
+          reason: shownText(t));
+      expect(_saved('2'), inInclusiveRange(61000, 65500));
+
+      // «Riprova» riparte da lì, non dall'inizio.
+      await t.tap(find.text('Riprova'));
+      expect(await until(t, () => engineTime > 0, 8), isTrue);
+      expect(engineTime, greaterThan(60));
+      await closePlayer(t);
+      expect(_saved('2'), inInclusiveRange(61000, 65500));
+    });
+
+    testWidgets('server che non permette di partire da metà: lo dice, non si '
+        'ricollega all\'infinito e non perde il punto', (t) async {
+      panel.seekable = false;
+      writeMkv('${dir.path}/intero.mkv', declared: 600);
+      await _leftAt('3', 400, 600);
+      await openPlayer(
+          t, PlayerScreen(streamUrl: panel.url('intero.mkv'), vodId: '3', resumeMs: 400000));
+      expect(await until(t, () => shows('non si può riprendere da metà'), 8), isTrue,
+          reason: shownText(t));
+      await wait(t, 12);
+      expect(panel.requests.length, lessThanOrEqualTo(2));
+      expect(engineTime, greaterThan(8));
+      await closePlayer(t);
+      expect(_saved('3'), 400000);
+    });
+
+    testWidgets('dieci pressioni rapide di «avanti» si sommano', (t) async {
+      writeMkv('${dir.path}/salti.mkv', declared: 600);
+      await openPlayer(t, PlayerScreen(streamUrl: panel.url('salti.mkv'), vodId: '4'));
+      await until(t, () => engineTime > 1, 8);
+      final from = shownPosition(t);
+      for (var i = 0; i < 10; i++) {
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await t.pump(const Duration(milliseconds: 60));
+      }
+      // A schermo si vede subito, il motore ci arriva appena ci si ferma.
+      expect((shownPosition(t) - from).inSeconds, inInclusiveRange(98, 102));
+      await wait(t, 1.5);
+      expect(engineTime, inInclusiveRange(from.inSeconds + 98, from.inSeconds + 104));
+      expect((shownPosition(t).inSeconds - engineTime).abs(), lessThan(2));
+      await closePlayer(t);
+    });
+
+    testWidgets('finito: risulta visto, e Play lo fa ricominciare', (t) async {
+      writeMkv('${dir.path}/corto.mkv', declared: 40);
+      await openPlayer(
+          t, PlayerScreen(streamUrl: panel.url('corto.mkv'), vodId: '5', resumeMs: 37000));
+      expect(await until(t, () => (_saved('5') ?? 0) > 39000, 10), isTrue);
+      expect(shows('Riconnessione'), isFalse);
+
+      await t.tap(find.byIcon(Icons.play_circle_filled));
+      expect(await until(t, () => engineTime > 0 && engineTime < 5, 6), isTrue,
+          reason: 'riparte dall\'inizio, non dal punto con cui era stato aperto '
+              '(è a $engineTime)');
+      await closePlayer(t);
+    });
+
+    testWidgets('file scaricato incompleto: lo dice, senza ricollegarsi', (t) async {
+      final file = writeMkv('${dir.path}/scaricato.mkv', declared: 600, actual: 4);
+      await openPlayer(t, PlayerScreen(streamUrl: file.path, vodId: '6'));
+      expect(await until(t, () => shows('è incompleto'), 10), isTrue, reason: shownText(t));
+      expect(shows('Riconnessione'), isFalse);
+      await closePlayer(t);
+    });
+
+    testWidgets('file scaricato che non c\'è più: lo dice subito', (t) async {
+      await openPlayer(t, PlayerScreen(streamUrl: '${dir.path}/sparito.mkv', vodId: '7'));
+      expect(await until(t, () => shows('non si apre'), 4), isTrue, reason: shownText(t));
+      await closePlayer(t);
+    });
+  });
+}
