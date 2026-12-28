@@ -1,9 +1,9 @@
 {
-  "build": 57,
-  "version": "1.18.0",
-  "notes": "La Home ora ti propone film e serie di tendenza, nuovi e più votati, scelti tra quelli della tua playlist. Puoi usare più playlist, mettere un PIN agli Adulti, scegliere i sottotitoli, segnare come visto e ordinare i cataloghi. La sincronizzazione è cifrata: aggiorna tutti i tuoi dispositivi, perché quelli vecchi e quelli nuovi non si scambiano preferiti e progressi. Su Windows c'è anche la versione portatile.",
+  "build": 59,
+  "version": "1.19.0",
+  "notes": "Il codice di sincronizzazione ora porta anche playlist, password e impostazioni: aggiorna tutti i dispositivi. Chi ha il codice ha anche la playlist, quindi non darlo a nessuno. Il video riparte dal punto giusto e si ricollega da solo quando cade la linea; cataloghi e ricerca sono più rapidi e l'app per Android pesa un terzo in meno. Al primo avvio le liste si riscaricano da sole.",
   "apk": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.apk",
   "exe": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.exe",
-  "apkSha256": "163d065dfe1fb795fa79c3651e63f064fa16a32d5b6436015277e7491fabbaca",
-  "exeSha256": "fee9d21c76e7c9e843a6e11495645b7e44e65519e63559edcf1db300c1531fb7"
+  "apkSha256": "e27ab626d6153cb74a392d8aad062bad5e22f2fc327e6f73b25bef808ece7dd5",
+  "exeSha256": "affe709a0edcf26bbf1c38a5af924d3347001c768565eb5f6415d9bccd2b9610"
 }
