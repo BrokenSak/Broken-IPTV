@@ -31,6 +31,8 @@ void main() {
 
   test('stays hidden before the credits window', () {
     expect(nextAt(episode - const Duration(minutes: 5)), isFalse);
+    expect(nextAt(episode - const Duration(seconds: 46)), isFalse);
+    expect(nextAt(episode - const Duration(seconds: 45)), isTrue);
   });
 
   test('with the real credits time, from there on and not before', () {
@@ -55,7 +57,7 @@ void main() {
   });
 
   test('not offered on clips shorter than the credits window', () {
-    // "The last 90 seconds" of a 1-minute clip is the whole thing.
+    // "The last 45 seconds" of a 1-minute clip is most of it.
     expect(nextAt(const Duration(seconds: 50), duration: const Duration(minutes: 1)), isFalse);
   });
 

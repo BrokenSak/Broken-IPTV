@@ -128,14 +128,18 @@ void main() {
     testWidgets('dai titoli di coda: quella lasciata risulta vista', (t) async {
       writeMkv('${dir.path}/e1.mkv', declared: 600);
       writeMkv('${dir.path}/e2.mkv', declared: 600);
-      // Mancano ottanta secondi: è all'87%, sotto la soglia del «visto».
-      final container = await _open(t, 'coda', resumeMs: 520000);
-      expect(shows('Prossimo episodio'), isTrue);
-      await t.tap(find.text('Prossimo episodio'));
-      expect(await until(t, () => (engine('path') ?? '').endsWith('e2.mkv') && engineTime > 0, 8),
-          isTrue);
-      expect(_saved('coda', 'e1')!.finished, isTrue);
-      await closePlayer(t, container);
+      // A ottanta secondi dalla fine è all'87%, sotto la soglia del «visto»: il
+      // pulsante sul video non c'è ancora, quello nella barra sì.
+      for (final (resumeMs, floating) in [(520000, false), (557000, true)]) {
+        final container = await _open(t, 'coda$resumeMs', resumeMs: resumeMs);
+        expect(shows('Prossimo episodio'), floating);
+        await t.tap(floating ? find.text('Prossimo episodio') : find.byIcon(Icons.skip_next));
+        expect(
+            await until(t, () => (engine('path') ?? '').endsWith('e2.mkv') && engineTime > 0, 8),
+            isTrue);
+        expect(_saved('coda$resumeMs', 'e1')!.finished, isTrue);
+        await closePlayer(t, container);
+      }
     });
 
     testWidgets('salta sigla: porta alla fine della sigla e sparisce', (t) async {
@@ -162,7 +166,7 @@ void main() {
       writeMkv('${dir.path}/e1.mkv', declared: 600);
       writeMkv('${dir.path}/e2.mkv', declared: 500);
       final times = _Times();
-      // Due minuti prima della fine: coi novanta secondi non ci sarebbe.
+      // Due minuti prima della fine: senza i tempi veri non ci sarebbe.
       final container = await _open(t, 'veri', resumeMs: 481000, times: times);
       expect(await until(t, () => shows('Prossimo episodio'), 3), isTrue);
       await t.tap(find.text('Prossimo episodio'));

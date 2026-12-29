@@ -180,9 +180,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   final _retryNode = FocusNode(debugLabel: 'player.retry');
   bool _floatingFocusRequested = false;
 
-  /// How close to the end "Prossimo episodio" appears, quando non si sa dove
-  /// comincino davvero i titoli di coda.
-  static const _creditsWindow = Duration(seconds: 90);
+  /// Chi passa alla puntata dopo quando manca così poco l'ha vista.
+  static const _watchedWindow = Duration(seconds: 90);
 
   /// La puntata di cui si chiedono i tempi: si sa solo quando il motore dice
   /// quanto dura il suo video.
@@ -1344,16 +1343,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   /// Titoli di coda: è il momento di proporre l'episodio dopo.
-  bool get _nextEpisodeDue => _nearEnd(_skipTimes?.credits);
+  bool get _nextEpisodeDue => _nearEnd(credits: _skipTimes?.credits);
 
-  bool _nearEnd(Duration? credits) => shouldShowNextEpisode(
+  bool _nearEnd({Duration? credits, Duration window = kCreditsWindow}) =>
+      shouldShowNextEpisode(
         isSeries: _isSeries,
         isLive: _isLive,
         hasNextEpisode: _isSeries && _findNextEpisode() != null,
         position: _position,
         duration: _shownDuration,
         credits: credits,
-        creditsWindow: _creditsWindow,
+        creditsWindow: window,
       );
 
   void _skipIntro() {
@@ -1365,8 +1365,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final next = _findNextEpisode();
     // Su una puntata da venti minuti i titoli di coda cominciano al 93%: senza
     // segnarla vista restava "lasciata a metà" per sempre.
-    // Vale anche l'ultimo minuto e mezzo: i titoli veri possono durare un attimo.
-    if (next != null) _playEpisode(next, watchedThis: _nextEpisodeDue || _nearEnd(null));
+    if (next != null) {
+      _playEpisode(next, watchedThis: _nextEpisodeDue || _nearEnd(window: _watchedWindow));
+    }
   }
 
   /// Switches playback to [episode] in place — from the floating "Prossimo
