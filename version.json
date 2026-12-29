@@ -1,9 +1,9 @@
 {
-  "build": 59,
-  "version": "1.19.0",
-  "notes": "Il codice di sincronizzazione ora porta anche playlist, password e impostazioni: aggiorna tutti i dispositivi. Chi ha il codice ha anche la playlist, quindi non darlo a nessuno. Il video riparte dal punto giusto e si ricollega da solo quando cade la linea; cataloghi e ricerca sono più rapidi e l'app per Android pesa un terzo in meno. Al primo avvio le liste si riscaricano da sole.",
+  "build": 60,
+  "version": "1.20.0",
+  "notes": "Nelle serie arriva «Salta sigla», e «Prossimo episodio» compare quando iniziano davvero i titoli di coda. I tempi vengono dall'archivio pubblico TheIntroDB, a cui l'app chiede quelli della puntata che guardi: dove mancano, «Salta sigla» non compare e «Prossimo episodio» arriva negli ultimi 45 secondi. Per le serie per adulti non si chiede niente.",
   "apk": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.apk",
   "exe": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.exe",
-  "apkSha256": "e27ab626d6153cb74a392d8aad062bad5e22f2fc327e6f73b25bef808ece7dd5",
-  "exeSha256": "affe709a0edcf26bbf1c38a5af924d3347001c768565eb5f6415d9bccd2b9610"
+  "apkSha256": "b9a7089f76d2a7e80ea7c876070ba793179c349bd23fb2307250b22f1505ac8a",
+  "exeSha256": "23244491febfbbb3a7632b8c7acaba9086ac9880b3df602fd1306df64f93d281"
 }
