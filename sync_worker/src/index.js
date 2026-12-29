@@ -16,6 +16,7 @@
  *   GET/PUT /v1/blob/<codice> -> vecchio formato, solo per i codici che
  *                            esistono già (vedi [legacy])
  *   GET    /v1/discover   -> i consigli della Home (vedi discover.js)
+ *   GET    /v1/series?q=  -> le serie con quel nome su TMDB (vedi series.js)
  *   GET    /health        -> {"ok":true}
  *
  * `<id>` sono 64 cifre esadecimali derivate dal codice (vedi
@@ -23,6 +24,7 @@
  */
 
 import { readDiscover, refreshDiscover } from './discover.js';
+import { searchSeries } from './series.js';
 
 const ID_RE = /^[0-9a-f]{64}$/;
 const CODE_RE = /^[A-Z0-9]{12}$/;
@@ -92,13 +94,14 @@ function caller(ip) {
 
 export default {
   async fetch(request, env, ctx) {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     if (pathname === '/health') return json({ ok: true });
 
     const v2 = /^\/v2\/blob\/([^/]+)$/.exec(pathname);
     const v1 = /^\/v1\/blob\/([^/]+)$/.exec(pathname);
     const discover = pathname === '/v1/discover';
-    if (!v2 && !v1 && !discover) return json({ error: 'not_found' }, 404);
+    const series = pathname === '/v1/series';
+    if (!v2 && !v1 && !discover && !series) return json({ error: 'not_found' }, 404);
 
     // Il servizio è aperto. Il freno rallenta chi esagera, ma è approssimato
     // (ogni sede di Cloudflare conta per sé); lo spazio lo protegge [MAX_BLOBS].
@@ -118,6 +121,12 @@ export default {
           'cache-control': 'public, max-age=3600',
         },
       });
+    }
+
+    if (series) {
+      if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+      const { status, body } = await searchSeries(env, searchParams);
+      return json(body, status);
     }
 
     return v2 ? blob(request, env, v2[1]) : legacy(request, env, v1[1]);

@@ -18,6 +18,7 @@ import '../../../core/playback_activity.dart';
 import '../../../data/models/series_item.dart';
 import '../../../data/models/watch_progress.dart';
 import '../../../data/services/m3u_parser.dart' show splitStreamUrl;
+import '../../../data/services/skip_times_service.dart';
 import '../../../state/live_providers.dart';
 import '../../../core/ui_mode.dart';
 import 'channel_list_overlay.dart';
@@ -27,6 +28,7 @@ import 'player_keys.dart';
 import 'series_prompts.dart';
 import '../../../state/player_settings_providers.dart';
 import '../../../state/series_providers.dart';
+import '../../../state/skip_times_providers.dart';
 import '../../../state/sync_providers.dart';
 import '../../../state/watch_progress_providers.dart';
 import '../../common/tv_focusable.dart';
@@ -171,15 +173,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// [_claimRootFocus] and [PlayerRootFocus].
   final FocusNode _rootNode = FocusNode(debugLabel: 'player.root');
 
-  /// The floating shortcut ("Prossimo episodio" / "Ricomincia da capo").
+  /// The floating shortcut ("Prossimo episodio" / "Salta sigla" / "Ricomincia").
   /// Focused on TV as soon as it appears (with the controls down), so OK
   /// presses it.
   final FocusNode _floatingActionNode = FocusNode(debugLabel: 'player.floating');
   final _retryNode = FocusNode(debugLabel: 'player.retry');
   bool _floatingFocusRequested = false;
 
-  /// How close to the end the credits button appears.
+  /// How close to the end "Prossimo episodio" appears, quando non si sa dove
+  /// comincino davvero i titoli di coda.
   static const _creditsWindow = Duration(seconds: 90);
+
+  /// La puntata di cui si chiedono i tempi: si sa solo quando il motore dice
+  /// quanto dura il suo video.
+  PlayedEpisode? _timed;
 
   /// "Ricomincia da capo": flashed for a few seconds right after a resume, so
   /// you can start over instead of continuing (playback resumes on its own).
@@ -381,6 +388,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (!_isLive && duration > _knownDuration) _knownDuration = duration;
         // La sua posizione può essere arrivata prima.
         if (_isNotice) _pointMs = _openedAtMs;
+        _askSkipTimes();
         if (changed) setState(() {});
       }),
       _player.stream.volume.listen((volume) {
@@ -1026,7 +1034,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _hideControls() {
     _hideTimer?.cancel();
     _openMenu?.close();
-    // Chiusi i controlli, «Prossimo episodio» torna a prendersi il fuoco.
+    // Chiusi i controlli, il pulsante sul video torna a prendersi il fuoco.
     _floatingFocusRequested = false;
     if (_controlsVisible) setState(() => _controlsVisible = false);
     _claimRootFocus();
@@ -1320,21 +1328,45 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return ref.read(seriesDetailProvider(seriesId)).value?.after(_currentEpisodeId);
   }
 
+  /// Una volta per puntata: la durata annunciata può ritoccarsi strada facendo.
+  void _askSkipTimes() {
+    final seriesId = widget.seriesId, episodeId = _currentEpisodeId;
+    if (seriesId == null || episodeId == null) return;
+    if (_duration <= Duration.zero || _isNotice || _timed?.episodeId == episodeId) return;
+    _timed = (seriesId: seriesId, episodeId: episodeId, video: _duration);
+  }
+
+  /// Sigla e titoli di coda della puntata in corso, se si sanno.
+  SkipTimes? get _skipTimes {
+    final timed = _timed;
+    if (timed == null || timed.episodeId != _currentEpisodeId) return null;
+    return ref.read(skipTimesProvider(timed)).value;
+  }
+
   /// Titoli di coda: è il momento di proporre l'episodio dopo.
-  bool get _nextEpisodeDue => shouldShowNextEpisode(
+  bool get _nextEpisodeDue => _nearEnd(_skipTimes?.credits);
+
+  bool _nearEnd(Duration? credits) => shouldShowNextEpisode(
         isSeries: _isSeries,
         isLive: _isLive,
         hasNextEpisode: _isSeries && _findNextEpisode() != null,
         position: _position,
         duration: _shownDuration,
+        credits: credits,
         creditsWindow: _creditsWindow,
       );
+
+  void _skipIntro() {
+    final intro = _skipTimes?.intro;
+    if (intro != null) _seekTo(intro.end);
+  }
 
   void _playNextEpisode() {
     final next = _findNextEpisode();
     // Su una puntata da venti minuti i titoli di coda cominciano al 93%: senza
     // segnarla vista restava "lasciata a metà" per sempre.
-    if (next != null) _playEpisode(next, watchedThis: _nextEpisodeDue);
+    // Vale anche l'ultimo minuto e mezzo: i titoli veri possono durare un attimo.
+    if (next != null) _playEpisode(next, watchedThis: _nextEpisodeDue || _nearEnd(null));
   }
 
   /// Switches playback to [episode] in place — from the floating "Prossimo
@@ -1393,22 +1425,25 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     // Gli episodi possono arrivare a video già partito.
     if (_isSeries) {
       ref.watch(seriesDetailProvider(widget.seriesId!).select((d) => d.hasValue));
+      if (_timed != null) ref.watch(skipTimesProvider(_timed!));
     }
     final hasNext = _isSeries && _findNextEpisode() != null;
     final aspect = ref.watch(playerSettingsProvider).aspect;
 
-    // "Prossimo episodio" floats over the end credits (see series_prompts).
-    // NB: the automatic "Salta sigla" was removed — a panel gives no chapter
-    // markers and intros shift per episode, so any guess was wrong.
-    // Two floating shortcuts (bottom-right, over the video, independent of the
-    // controls bar): "Prossimo episodio" near the end, "Ricomincia da capo"
-    // just after a resume. They can't coincide (end vs start); next wins.
+    // One floating shortcut at a time (bottom-right, over the video, independent
+    // of the controls bar): "Prossimo episodio" over the end credits, "Ricomincia
+    // da capo" just after a resume, "Salta sigla" over the intro (see
+    // series_prompts). ⚠️ "Ricomincia" prima della sigla e mai dopo: il pulsante è
+    // lo stesso, col fuoco addosso, e un OK di troppo ricomincerebbe la puntata.
     final showNext = _nextEpisodeDue;
     final overlayOpen = _channelListOpen || _episodeListOpen;
     final showRestart = _showRestart && !showNext;
+    final showIntro = !showNext &&
+        !showRestart &&
+        shouldShowSkipIntro(intro: _skipTimes?.intro, position: _position);
     // No floating shortcut while a list overlay is open: it would be an extra
     // D-pad stop *outside* the panel, stranding the focus behind it.
-    final showFloating = (showNext || showRestart) && !overlayOpen;
+    final showFloating = (showNext || showRestart || showIntro) && !overlayOpen;
 
     // Windows fullscreen: no arrow parked on top of the video. It reappears
     // with the controls (a click or any key brings them back).
@@ -1424,19 +1459,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     // there's no way to jump to the next episode mid-play (user request).
     final showInlineNext = hasNext && !showNext;
 
-    // On TV, auto-focus ONLY "Prossimo episodio" (so it's a one-press action
-    // at the end). NOT "Ricomincia": auto-focusing it would mean that when the
-    // controls hide after 5s, a stray OK restarts the video by mistake. The
-    // Ricomincia chip is still reachable with an arrow / tap.
+    // On TV, auto-focus "Prossimo episodio" and "Salta sigla" (one press each).
+    // NOT "Ricomincia": auto-focusing it would mean that when the controls hide
+    // after 5s, a stray OK restarts the video by mistake. The Ricomincia chip is
+    // still reachable with an arrow / tap.
     if (isTvMode()) {
-      if (showNext && !_floatingFocusRequested && !_controlsVisible) {
+      final takesFocus = showNext || showIntro;
+      if (takesFocus && !_floatingFocusRequested && !_controlsVisible) {
         _floatingFocusRequested = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_controlsVisible && _isTopRoute) {
             _floatingActionNode.requestFocus();
           }
         });
-      } else if (!showNext) {
+      } else if (!takesFocus) {
         _floatingFocusRequested = false;
         // The floating shortcut going away with the menu down would otherwise
         // leave the focus nowhere, deafening the player (see _claimRootFocus).
@@ -1643,9 +1679,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   bottom: _controlsVisible ? 150 : 40,
                   child: PlayerFloatingAction(
                     focusNode: _floatingActionNode,
-                    icon: showNext ? Icons.skip_next : Icons.replay,
-                    label: showNext ? 'Prossimo episodio' : 'Ricomincia da capo',
-                    onPressed: showNext ? _playNextEpisode : _restartFromStart,
+                    icon: showNext
+                        ? Icons.skip_next
+                        : showIntro
+                            ? Icons.fast_forward
+                            : Icons.replay,
+                    label: showNext
+                        ? 'Prossimo episodio'
+                        : showIntro
+                            ? 'Salta sigla'
+                            : 'Ricomincia da capo',
+                    onPressed: showNext
+                        ? _playNextEpisode
+                        : showIntro
+                            ? _skipIntro
+                            : _restartFromStart,
                   ),
                 ),
               // Live channel list overlay (zap without leaving the player).

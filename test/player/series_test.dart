@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:broken_iptv/core/ui_mode.dart';
 import 'package:broken_iptv/data/models/series_item.dart';
 import 'package:broken_iptv/data/models/watch_progress.dart';
 import 'package:broken_iptv/data/repositories/series_repository.dart';
 import 'package:broken_iptv/data/repositories/watch_progress_repository.dart';
+import 'package:broken_iptv/data/services/adult_memory.dart';
+import 'package:broken_iptv/data/services/device_mode_service.dart';
+import 'package:broken_iptv/data/services/skip_times_service.dart';
 import 'package:broken_iptv/data/services/xtream_session.dart';
+import 'package:broken_iptv/presentation/screens/player/player_controls.dart';
 import 'package:broken_iptv/presentation/screens/player/player_screen.dart';
 import 'package:broken_iptv/state/series_providers.dart';
+import 'package:broken_iptv/state/skip_times_providers.dart';
 
 import 'support/engine_bench.dart';
 import 'support/mkv.dart';
@@ -37,17 +44,43 @@ class _Series extends SeriesRepository {
       panel.url('$episodeId.$containerExtension');
 }
 
+/// L'archivio delle sigle: sa solo della prima puntata.
+class _Times extends SkipTimesService {
+  final asked = <(String, int, int)>[];
+
+  @override
+  Future<String?> findSeries(String endpoint, String name, int? year) async => '7';
+
+  @override
+  Future<SkipTimes?> load({
+    required String tmdbId,
+    required int season,
+    required int episode,
+    required Duration video,
+  }) async {
+    asked.add((tmdbId, episode, video.inSeconds));
+    if (episode != 1) return null;
+    return const SkipTimes(
+      intro: (start: Duration(seconds: 60), end: Duration(seconds: 100)),
+      credits: Duration(seconds: 480),
+    );
+  }
+}
+
 WatchProgress? _saved(String series, String episode) =>
     WatchProgressRepository().get(WatchProgress.seriesKey(series, episode));
 
-Future<ProviderContainer> _open(WidgetTester t, String series, {required int resumeMs}) async {
+Future<ProviderContainer> _open(WidgetTester t, String series,
+    {required int resumeMs, SkipTimesService? times}) async {
   t.view
     ..physicalSize = const Size(1600, 900)
     ..devicePixelRatio = 1;
   addTearDown(t.view.reset);
   final container = ProviderContainer(overrides: [
     seriesRepositoryProvider.overrideWith((ref) async => _Series()),
+    if (times != null) skipTimesServiceProvider.overrideWithValue(times),
   ]);
+  if (times != null) AdultMemory.annota('', AdultMemory.series, series, false);
   await container.read(seriesDetailProvider(series).future);
   await openPlayer(
     t,
@@ -102,6 +135,73 @@ void main() {
       expect(await until(t, () => (engine('path') ?? '').endsWith('e2.mkv') && engineTime > 0, 8),
           isTrue);
       expect(_saved('coda', 'e1')!.finished, isTrue);
+      await closePlayer(t, container);
+    });
+
+    testWidgets('salta sigla: porta alla fine della sigla e sparisce', (t) async {
+      writeMkv('${dir.path}/e1.mkv', declared: 600);
+      final times = _Times();
+      final container = await _open(t, 'sigla', resumeMs: 70000, times: times);
+      // Appena ripresa si offre di ricominciare: la sigla aspetta il suo turno.
+      expect(shows('Ricomincia da capo'), isTrue);
+      expect(shows('Salta sigla'), isFalse);
+      expect(await until(t, () => shows('Salta sigla'), 8), isTrue);
+      expect(shows('Ricomincia da capo'), isFalse);
+      await t.tap(find.text('Salta sigla'));
+      expect(await until(t, () => engineTime >= 99.5, 5), isTrue);
+      expect(engineTime, lessThan(105));
+      await wait(t, 0.5);
+      expect(shows('Salta sigla'), isFalse);
+      expect(shows('Ricomincia da capo'), isFalse);
+      expect(times.asked, [('7', 1, 600)], reason: 'una domanda per puntata');
+      await closePlayer(t, container);
+    });
+
+    testWidgets('titoli di coda veri: «Prossimo episodio» lì, e i tempi non '
+        'passano alla puntata dopo', (t) async {
+      writeMkv('${dir.path}/e1.mkv', declared: 600);
+      writeMkv('${dir.path}/e2.mkv', declared: 500);
+      final times = _Times();
+      // Due minuti prima della fine: coi novanta secondi non ci sarebbe.
+      final container = await _open(t, 'veri', resumeMs: 481000, times: times);
+      expect(await until(t, () => shows('Prossimo episodio'), 3), isTrue);
+      await t.tap(find.text('Prossimo episodio'));
+      expect(await until(t, () => (engine('path') ?? '').endsWith('e2.mkv') && engineTime > 0, 8),
+          isTrue);
+      expect(_saved('veri', 'e1')!.finished, isTrue);
+      expect(await until(t, () => times.asked.length == 2, 3), isTrue);
+      expect(times.asked.last, ('7', 2, 500));
+      final bar = t.widget<PlayerControlsPanel>(
+          find.byType(PlayerControlsPanel, skipOffstage: false));
+      bar.onSeek(const Duration(seconds: 70));
+      expect(await until(t, () => engineTime >= 69, 5), isTrue);
+      await wait(t, 1);
+      expect(shows('Salta sigla'), isFalse, reason: 'era quella della prima');
+      await closePlayer(t, container);
+    });
+
+    testWidgets('TV: basta un OK, e quello dopo non fa danni', (t) async {
+      debugDeviceModeOverride = DeviceMode.tv;
+      addTearDown(() => debugDeviceModeOverride = null);
+      writeMkv('${dir.path}/e1.mkv', declared: 600);
+      final container = await _open(t, 'tv', resumeMs: 0, times: _Times());
+      final bar = t.widget<PlayerControlsPanel>(
+          find.byType(PlayerControlsPanel, skipOffstage: false));
+      bar.onSeek(const Duration(seconds: 62));
+      expect(await until(t, () => shows('Salta sigla'), 5), isTrue);
+      // Coi comandi aperti il fuoco resta su di loro; chiusi, passa al pulsante.
+      final player = t.state(find.byType(PlayerScreen)) as dynamic;
+      expect(await until(t, () => !(player.controlsVisibleForTest as bool), 8), isTrue);
+      await wait(t, 0.3);
+      await t.sendKeyEvent(LogicalKeyboardKey.select);
+      expect(await until(t, () => engineTime >= 99.5, 5), isTrue);
+      await wait(t, 0.5);
+      expect(shows('Salta sigla'), isFalse);
+      expect(player.controlsVisibleForTest, isFalse);
+      await t.sendKeyEvent(LogicalKeyboardKey.select);
+      await wait(t, 0.3);
+      expect(player.controlsVisibleForTest, isTrue, reason: 'il telecomando risponde ancora');
+      expect(engineTime, greaterThan(99));
       await closePlayer(t, container);
     });
   });

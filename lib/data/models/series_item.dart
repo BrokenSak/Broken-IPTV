@@ -100,6 +100,8 @@ class SeriesDetail {
     this.plot,
     this.genre,
     this.categoryId,
+    this.year,
+    this.tmdbId,
     required this.episodesBySeason,
   });
 
@@ -109,6 +111,10 @@ class SeriesDetail {
   final String? coverUrl;
   final String? plot;
   final String? genre;
+
+  /// Come in [SeriesItem]: qui servono a trovare i tempi di sigla e titoli di coda.
+  final int? year;
+  final String? tmdbId;
   final Map<int, List<Episode>> episodesBySeason;
 
   /// L'episodio dopo [episodeId], anche nella stagione seguente; null se era
@@ -158,6 +164,8 @@ class SeriesDetail {
       plot: asText(info['plot']),
       genre: asText(info['genre']),
       categoryId: asText(info['category_id']),
+      year: asYear(info['year'] ?? info['releaseDate'] ?? info['release_date']),
+      tmdbId: asTmdbId(info['tmdb'] ?? info['tmdb_id']),
       episodesBySeason: episodesBySeason,
     );
   }

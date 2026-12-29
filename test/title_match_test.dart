@@ -89,6 +89,36 @@ void main() {
     expect(bareTitle('Игра'), isNot(bareTitle('Дюна')));
   });
 
+  test('cosa cercare per trovare una serie', () {
+    expect(searchTitles('Dark'), ['Dark']);
+    expect(searchTitles('CSI: Miami'), ['CSI: Miami', 'Miami']);
+    expect(searchTitles('IT - NF - Dark (2017) 4K'), ['IT - NF - Dark', 'NF - Dark', 'Dark']);
+    expect(searchTitles("L'attacco dei giganti ITA 1080p"), ["L'attacco dei giganti"]);
+    expect(searchTitles('Gomorra 2014'), ['Gomorra']);
+    expect(searchTitles('Игра престолов'), ['Игра престолов']);
+    expect(searchTitles('[IT]'), isEmpty);
+  });
+
+  test('fra le serie trovate si sceglie solo se è chiaro quale sia', () {
+    FoundSeries found(String id, String title, int? year, int votes, {String? original}) =>
+        (title: (tmdbId: id, title: title, original: original, year: year), votes: votes);
+    final ghosts = [found('uk', 'Ghosts', 2019, 90), found('us', 'Ghosts', 2021, 300)];
+    expect(pickSeries('Ghosts (2021)', null, ghosts), 'us');
+    expect(pickSeries('Ghosts', 2019, ghosts), 'uk');
+    expect(pickSeries('Ghosts', null, ghosts), isNull, reason: 'tutt\'e due note');
+    expect(pickSeries('Dark', null, [found('x', 'Dark', 2003, 0), found('d', 'Dark', 2017, 7000)]), 'd');
+    expect(pickSeries('Dark', null, [found('x', 'Dark Matter', 2015, 7000)]), isNull);
+    expect(pickSeries('IT - La Casa de Papel', null,
+        [found('c', 'La casa di carta', 2017, 900, original: 'La casa de papel')]), 'c');
+    expect(pickSeries('The Office', null, [
+      found('uk', 'The Office (UK)', 2001, 1045, original: 'The Office'),
+      found('us', 'The Office (US)', 2005, 5869, original: 'The Office'),
+      found('pl', 'The Office PL', 2021, 13),
+    ]), 'us');
+    expect(pickSeries('CSI: Miami', null, [found('m', 'CSI: Miami', 2002, 500)]), 'm');
+    expect(pickSeries('Dark', null, []), isNull);
+  });
+
   test('regge una playlist enorme', () {
     final library = [
       for (var i = 0; i < 60000; i++)

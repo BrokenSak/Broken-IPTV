@@ -5,6 +5,8 @@
 /// rinuncia: un consiglio in meno non si nota, uno che apre il film sbagliato sì.
 library;
 
+import 'dart:math' show max;
+
 /// Un titolo della playlist.
 typedef LibraryTitle = ({String id, String name, int? year, String? tmdbId});
 
@@ -88,15 +90,7 @@ Set<_Key> _keysOf(String name, int? knownYear) {
     if (folded.isNotEmpty) keys.add((text: folded, year: y));
   }
 
-  final bare = name.replaceAll(_brackets, ' ');
-  // Le etichette possono essere due: "IT - NF - Dune".
-  final once = bare.replaceFirst(_prefix, '');
-  for (final start in {bare, once, once.replaceFirst(_prefix, '')}) {
-    var text = start.replaceAll(_quality, ' ');
-    // In un titolo tutto maiuscolo un'etichetta può essere una parola ("THE CAM
-    // GIRL"): lì vale solo in coda.
-    if (text != text.toUpperCase()) text = text.replaceAll(_upperTag, ' ');
-    text = text.trimRight().replaceFirst(_tail, '');
+  for (final text in _readings(name)) {
     for (final t in {text, text.replaceFirst(_tailTag, '')}) {
       add(t, year);
       if (year == null) {
@@ -106,6 +100,51 @@ Set<_Key> _keysOf(String name, int? knownYear) {
     }
   }
   return keys;
+}
+
+/// Il nome con e senza le etichette in testa, sempre senza qualità.
+Set<String> _readings(String name) {
+  final bare = name.replaceAll(_brackets, ' ');
+  // Le etichette possono essere due: "IT - NF - Dune".
+  final once = bare.replaceFirst(_prefix, '');
+  return {bare, once, once.replaceFirst(_prefix, '')}.map((start) {
+    var text = start.replaceAll(_quality, ' ');
+    // In un titolo tutto maiuscolo un'etichetta può essere una parola ("THE CAM
+    // GIRL"): lì vale solo in coda.
+    if (text != text.toUpperCase()) text = text.replaceAll(_upperTag, ' ');
+    return text.trimRight().replaceFirst(_tail, '');
+  }).toSet();
+}
+
+/// Cosa scrivere in una ricerca per trovare [name], in ordine: prima con quello
+/// che c'è in testa, che può essere titolo ("CSI: Miami"), poi senza ("IT - Dark").
+List<String> searchTitles(String name) => {
+      for (final text in _readings(name))
+        text
+            .replaceFirst(_tailTag, '')
+            .replaceFirstMapped(_trailingYear, (m) => m[1]!)
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim(),
+    }.where((t) => t.isNotEmpty).toList();
+
+/// Una serie trovata cercando per nome, con quanti l'hanno votata.
+typedef FoundSeries = ({WantedTitle title, int votes});
+
+/// Quale delle serie trovate è quella che nella playlist si chiama [name].
+///
+/// Fra omonime ("Ghosts" inglese e americana) decide l'anno; senza anno si va
+/// con la più nota solo se lo è di gran lunga ("The Office": 5900 voti a 1000).
+/// Se poi fosse l'altra, non tornerebbe la durata delle puntate.
+String? pickSeries(String name, int? year, List<FoundSeries> found) {
+  final library = [(id: name, name: name, year: year, tmdbId: null)];
+  final matched = matchTitles(library, [for (final f in found) f.title]);
+  final same = [
+    for (final (i, f) in found.indexed)
+      if (matched[i] != null) f,
+  ]..sort((a, b) => b.votes.compareTo(a.votes));
+  if (same.isEmpty) return null;
+  if (same.length > 1 && same[0].votes < max(1, same[1].votes) * 4) return null;
+  return same.first.title.tmdbId;
 }
 
 /// Il titolo senza lingua, qualità ed etichette: uguale per tutte le copie dello

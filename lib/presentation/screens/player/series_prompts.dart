@@ -4,16 +4,15 @@
 /// unknown duration (the panel hasn't reported it yet), an episode shorter
 /// than the credits window, the very first instant of playback.
 ///
-/// NB: the automatic "Salta sigla" was removed on purpose — panels give no
-/// chapter markers and intros shift position/length per episode, so any
-/// guess (fixed time, remembered point) landed in the wrong place. Only the
-/// *end* is reliable: it's derived from the known duration.
+/// [credits] è dove cominciano davvero i titoli di coda, quando si sa (vedi
+/// `SkipTimes`); altrimenti valgono gli ultimi [creditsWindow].
 bool shouldShowNextEpisode({
   required bool isSeries,
   required bool isLive,
   required bool hasNextEpisode,
   required Duration position,
   required Duration duration,
+  Duration? credits,
   Duration creditsWindow = const Duration(seconds: 90),
 }) {
   if (!isSeries || isLive || !hasNextEpisode) return false;
@@ -23,5 +22,19 @@ bool shouldShowNextEpisode({
   // where "the last 90 seconds" would be most of the episode.
   if (duration <= const Duration(minutes: 2)) return false;
   if (position <= Duration.zero) return false;
-  return (duration - position) <= creditsWindow;
+  return position >= (credits ?? duration - creditsWindow);
 }
+
+/// Se proporre «Salta sigla».
+///
+/// ⚠️ Solo coi tempi veri di quella puntata. I pannelli non li danno, e tirare a
+/// indovinare (un tempo fisso, il punto della puntata prima) finiva sempre nel
+/// posto sbagliato: per questo il pulsante era stato tolto.
+bool shouldShowSkipIntro({
+  required ({Duration start, Duration end})? intro,
+  required Duration position,
+}) =>
+    // Negli ultimi due secondi non c'è più niente da saltare.
+    intro != null &&
+    position >= intro.start &&
+    position < intro.end - const Duration(seconds: 2);

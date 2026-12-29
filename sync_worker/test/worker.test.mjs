@@ -237,3 +237,30 @@ test('consigli: con TMDB giù resta l\'elenco di prima, senza insistere', async 
   await discover();
   assert.equal(calls.length, n);
 });
+
+test('serie per nome: solo quello che serve a scegliere, e la chiave resta qui', async () => {
+  assert.equal((await call('GET', '/v1/series?q=Dark')).status, 404, 'senza chiave');
+  env.TMDB_TOKEN = 'segreto';
+  const calls = [];
+  globalThis.fetch = async (url, { headers }) => {
+    calls.push(new URL(url));
+    assert.equal(headers.authorization, 'Bearer segreto');
+    return Response.json({ results: [
+      { id: 7, name: 'La casa di carta', original_name: 'La casa de papel', first_air_date: '2017-05-02', vote_count: 900, overview: 'lungo' },
+      { id: 8, name: 'Dark', original_name: 'Dark', first_air_date: '' },
+      { id: 9 },
+    ] });
+  };
+  const res = await call('GET', '/v1/series?q=La%20casa%20di%20carta');
+  assert.deepEqual((await res.json()).items, [
+    { id: 7, t: 'La casa di carta', o: 'La casa de papel', y: 2017, n: 900 },
+    { id: 8, t: 'Dark', n: 0 },
+  ]);
+  assert.equal(calls[0].searchParams.get('query'), 'La casa di carta');
+  assert.equal((await call('GET', '/v1/series?q=')).status, 400);
+  assert.equal((await call('GET', `/v1/series?q=${'a'.repeat(121)}`)).status, 400);
+  assert.equal((await call('POST', '/v1/series?q=Dark')).status, 405);
+  assert.equal(calls.length, 1, 'le domande sbagliate non arrivano a TMDB');
+  globalThis.fetch = async () => new Response('', { status: 500 });
+  assert.equal((await call('GET', '/v1/series?q=Dark')).status, 503);
+});

@@ -54,6 +54,11 @@ L'uso gratuito di TMDB è **solo non commerciale** e chiede di citarli: la frase
 in Impostazioni → Crediti; le loro regole chiedono anche il logo, da scaricare dal
 sito TMDB.
 
+Con la stessa chiave l'app trova anche il numero TMDB di una serie dal nome
+(`/v1/series`), quando il pannello non lo manda: le serve per «Salta sigla». I tempi
+invece li chiede da sé a [TheIntroDB](https://theintrodb.org). ⚠️ Non farli passare di
+qui: le loro condizioni d'uso (4.3) vietano i server intermedi.
+
 ## Aggiornare dalla versione col pannello
 
 L'ordine conta: **prima il server, poi l'app**. L'app nuova non funziona col
@@ -91,6 +96,7 @@ Finché convivono, un dispositivo vecchio e uno nuovo **non si vedono** fra loro
 | GET    | `/v1/blob/<cod>` | vecchio formato, solo per i codici già esistenti                |
 | PUT    | `/v1/blob/<cod>` | come sopra; `410` per un codice che non c'era                   |
 | GET    | `/v1/discover`   | i consigli della Home, `404` se non configurati                 |
+| GET    | `/v1/series?q=` | le serie con quel nome su TMDB, `404` se manca la chiave          |
 | GET    | `/health`        | `{"ok":true}`                                                   |
 
 ## Note
