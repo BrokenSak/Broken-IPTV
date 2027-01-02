@@ -264,3 +264,32 @@ test('serie per nome: solo quello che serve a scegliere, e la chiave resta qui',
   globalThis.fetch = async () => new Response('', { status: 500 });
   assert.equal((await call('GET', '/v1/series?q=Dark')).status, 503);
 });
+
+test('dal numero TMDB al numero IMDb', async () => {
+  assert.equal((await call('GET', '/v1/series?id=1396')).status, 404, 'senza chiave');
+  env.TMDB_TOKEN = 'segreto';
+  const calls = [];
+  let answer = () => Response.json({ id: 1396, imdb_id: 'tt0903747', tvdb_id: 81189 });
+  globalThis.fetch = async (url, { headers }) => {
+    calls.push(String(url));
+    assert.equal(headers.authorization, 'Bearer segreto');
+    return answer();
+  };
+  const found = await call('GET', '/v1/series?id=1396');
+  assert.deepEqual(await found.json(), { v: 1, imdb: 'tt0903747' });
+  assert.deepEqual(calls, ['https://api.themoviedb.org/3/tv/1396/external_ids']);
+
+  for (const bad of ['', '0', 'abc', '1396/../movie/1', '12345678901']) {
+    assert.equal((await call('GET', `/v1/series?id=${encodeURIComponent(bad)}`)).status, 400, bad);
+  }
+  assert.equal(calls.length, 1, 'le domande sbagliate non arrivano a TMDB');
+
+  for (const none of [Response.json({ imdb_id: null }), Response.json({ imdb_id: '' }), new Response('', { status: 404 })]) {
+    answer = () => none;
+    const res = await call('GET', '/v1/series?id=5');
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { v: 1 });
+  }
+  answer = () => new Response('', { status: 500 });
+  assert.equal((await call('GET', '/v1/series?id=5')).status, 503);
+});

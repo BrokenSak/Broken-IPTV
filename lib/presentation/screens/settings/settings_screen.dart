@@ -253,7 +253,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 'Questo prodotto usa l\'API di TMDB ma non è approvato né '
                 'certificato da TMDB.\n\n'
                 'I tempi di «Salta riassunto», «Salta sigla» e «Prossimo '
-                'episodio» vengono da TheIntroDB (theintrodb.org).',
+                'episodio» vengono da TheIntroDB (theintrodb.org), SkipDB '
+                '(skipdb.tv) e IntroDB (introdb.app). Questi ultimi due danno '
+                'i dati con licenza ODbL 1.0.',
                 style: _kItemDesc,
               ),
             ),

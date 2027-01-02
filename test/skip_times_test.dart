@@ -56,6 +56,12 @@ Map<String, Object?> _answer(
 
 Duration _ms(num ms) => Duration(milliseconds: ms.round());
 
+bool _empty(SkipTimes t) => t.recap == null && t.intro == null && t.credits == null;
+
+/// Un pezzo come lo danno SkipDB ([match]) e IntroDB.
+Map<String, Object?> _piece(int? start, int? end, {String? match}) =>
+    {'start_ms': start, 'end_ms': end, 'match': ?match};
+
 void main() {
   group('i tempi dell\'archivio', () {
     // Breaking Bad 1x2, com'è davvero.
@@ -63,55 +69,56 @@ void main() {
 
     test('valgono se il video è di quella versione', () {
       for (final video in [2901000, 2890000, 2912000]) {
-        final times = readSkipTimes(real, _ms(video))!;
+        final times = readTheIntroDb(real, _ms(video));
         expect(times.intro, (start: _ms(314499), end: _ms(331126)));
         expect(times.credits, _ms(2848809));
       }
     });
 
     test('un altro montaggio, o una durata che non si sa: niente', () {
-      expect(readSkipTimes(real, _ms(2850000)), isNull);
-      expect(readSkipTimes(real, _ms(2700000)), isNull);
-      expect(readSkipTimes(real, Duration.zero), isNull);
-      expect(readSkipTimes({...real}..remove('group_duration_ms'), _ms(2901000)), isNull);
+      expect(_empty(readTheIntroDb(real, _ms(2850000))), isTrue);
+      expect(_empty(readTheIntroDb(real, _ms(2700000))), isTrue);
+      expect(_empty(readTheIntroDb(real, Duration.zero)), isTrue);
+      expect(_empty(readTheIntroDb({...real}..remove('group_duration_ms'), _ms(2901000))), isTrue);
     });
 
     test('la copia presa dalla TV è il 4% più corta: i tempi si riportano', () {
-      final times = readSkipTimes(real, _ms(2901000 * 23.976 / 25))!;
+      final times = readTheIntroDb(real, _ms(2901000 * 23.976 / 25));
       expect(times.intro!.start.inSeconds, (314.499 * 23.976 / 25).floor());
       expect(times.credits!.inSeconds, (2848.809 * 23.976 / 25).floor());
-      final back = readSkipTimes(real, _ms(2901000 * 25 / 23.976))!;
+      final back = readTheIntroDb(real, _ms(2901000 * 25 / 23.976));
       expect(back.intro!.start.inSeconds, (314.499 * 25 / 23.976).floor());
     });
 
     test('inizio e fine lasciati vuoti sono quelli del video', () {
-      final times = readSkipTimes(
-          _answer(3163000, intro: [(null, 114179)], credits: [(3082864, null)]), _ms(3163000))!;
+      final times = readTheIntroDb(
+          _answer(3163000, intro: [(null, 114179)], credits: [(3082864, null)]), _ms(3163000));
       expect(times.intro, (start: Duration.zero, end: _ms(114179)));
       expect(times.credits, _ms(3082864));
     });
 
     test('il riassunto, anche da solo', () {
       // Prison Break 1x5.
-      final times = readSkipTimes(
-          _answer(2640000, recap: [(0, 66639)], intro: [(436269, 466793)]), _ms(2640000))!;
+      final times = readTheIntroDb(
+          _answer(2640000, recap: [(0, 66639)], intro: [(436269, 466793)]), _ms(2640000));
       expect(times.recap, (start: Duration.zero, end: _ms(66639)));
       expect(times.intro, (start: _ms(436269), end: _ms(466793)));
-      final alone = readSkipTimes(_answer(2640000, recap: [(null, 66639)]), _ms(2640000))!;
+      final alone = readTheIntroDb(_answer(2640000, recap: [(null, 66639)]), _ms(2640000));
       expect((alone.recap?.end, alone.intro, alone.credits), (_ms(66639), null, null));
     });
 
     test('riassunto da zero a zero: la puntata non ce l\'ha', () {
-      final times = readSkipTimes(
-          _answer(2640000, recap: [(0, 0)], intro: [(436269, 466793)]), _ms(2640000))!;
+      final times = readTheIntroDb(
+          _answer(2640000, recap: [(0, 0)], intro: [(436269, 466793)]), _ms(2640000));
       expect(times.recap, isNull);
+      expect(times.noRecap, isTrue);
       expect(times.intro, isNotNull);
     });
 
     test('quelli senza senso si scartano, e i buoni accanto restano', () {
       // Stranger Things 1x2: una coda segnata sulla sigla, più quella giusta.
       final mixed = _answer(3300000, credits: [(275985, 324887), (3193450, null)]);
-      expect(readSkipTimes(mixed, _ms(3300000))!.credits, _ms(3193450));
+      expect(readTheIntroDb(mixed, _ms(3300000)).credits, _ms(3193450));
       for (final bad in [
         _answer(3300000, credits: [(0, 0)]),
         _answer(3300000, credits: [(274040, 330080)]),
@@ -128,26 +135,152 @@ void main() {
         _answer(3300000),
         <String, Object?>{'group_duration_ms': 3300000, 'intro': 'boh', 'credits': [1, {'start_ms': 'x'}]},
       ]) {
-        expect(readSkipTimes(bad, _ms(3300000)), isNull, reason: '$bad');
+        expect(_empty(readTheIntroDb(bad, _ms(3300000))), isTrue, reason: '$bad');
       }
-      expect(readSkipTimes('<html>', _ms(3300000)), isNull);
-      expect(readSkipTimes(null, _ms(3300000)), isNull);
+      expect(_empty(readTheIntroDb('<html>', _ms(3300000))), isTrue);
+      expect(_empty(readTheIntroDb(null, _ms(3300000))), isTrue);
     });
   });
 
-  test('la domanda all\'archivio va dritta, senza passare dal nostro server', () async {
-    final net = _Net((_) => _answer(2901000, intro: [(314499, 331126)]));
-    final times = await _service(net)
-        .load(tmdbId: '1396', season: 1, episode: 2, video: _ms(2901000));
-    expect(times!.intro, isNotNull);
-    expect(net.asked.single.host, 'api.theintrodb.org');
-    expect(net.asked.single.queryParameters, {
-      'tmdb_id': '1396', 'season': '1', 'episode': '2', 'duration_ms': '2901000',
-      'details': 'true', 'merge_unknown': 'false',
+  group('gli altri archivi', () {
+    final video = _ms(2640000);
+
+    test('SkipDB: vale se la durata l\'ha riconosciuta', () {
+      Map<String, Object?> answer(String match) => {
+            'segments': {
+              'recap': _piece(0, 66000, match: match),
+              'intro': _piece(436000, 467000, match: match),
+              'outro': _piece(2600000, 2640000, match: match),
+              'preview': null,
+            },
+          };
+      for (final match in ['exact', 'shifted']) {
+        final times = readSkipDb(answer(match), video, sameCut: false);
+        expect(times.recap, (start: Duration.zero, end: _ms(66000)));
+        expect(times.intro, (start: _ms(436000), end: _ms(467000)));
+        expect(times.credits, _ms(2600000));
+        expect(times.sameCut, match == 'exact');
+      }
+      expect(_empty(readSkipDb(answer('out-of-range'), video, sameCut: true)), isTrue);
+      // Non sa quanto durava il suo: conta se lo dice qualcun altro.
+      expect(_empty(readSkipDb(answer('agnostic'), video, sameCut: false)), isTrue);
+      expect(readSkipDb(answer('agnostic'), video, sameCut: true).intro, isNotNull);
     });
-    net.answer = (_) => null;
-    expect(await _service(net).load(tmdbId: '1', season: 1, episode: 1, video: _ms(2901000)),
-        isNull);
+
+    test('SkipDB: da zero a zero, e risposte strane', () {
+      final none = readSkipDb({
+        'segments': {'recap': _piece(0, 0, match: 'exact'), 'intro': null, 'outro': 'boh'},
+      }, video, sameCut: true);
+      expect((none.recap, none.noRecap, none.noIntro), (null, true, false));
+      for (final bad in [null, '<html>', <String, Object?>{}, {'segments': []}]) {
+        expect(_empty(readSkipDb(bad, video, sameCut: true)), isTrue);
+      }
+    });
+
+    test('IntroDB: solo se si sa che il montaggio è quello', () {
+      Map<String, Object?> answer(int end) => {
+            'recap': _piece(0, 66000),
+            'intro': _piece(436000, 467000),
+            'outro': _piece(2590000, end),
+            'no_recap': false,
+          };
+      // La sua coda finisce dove finisce il video.
+      final ends = readIntroDb(answer(2638000), video, sameCut: false);
+      expect((ends.recap?.end, ends.intro?.end, ends.credits, ends.sameCut),
+          (_ms(66000), _ms(467000), _ms(2590000), true));
+      // Altrove: vale solo se lo ha già riconosciuto un altro.
+      expect(_empty(readIntroDb(answer(2610000), video, sameCut: false)), isTrue);
+      expect(readIntroDb(answer(2610000), video, sameCut: true).recap, isNotNull);
+      expect(_empty(readIntroDb({...answer(0), 'outro': null}, video, sameCut: false)), isTrue);
+      // I controlli sono gli stessi per tutti.
+      expect(readIntroDb({'intro': _piece(0, 600000)}, video, sameCut: true).intro, isNull);
+      expect(readIntroDb({'no_recap': true, 'recap': null}, video, sameCut: true).noRecap, isTrue);
+      expect(_empty(readIntroDb('<html>', video, sameCut: true)), isTrue);
+    });
+
+    test('uno riempie i buchi dell\'altro, e non lo contraddice', () {
+      SkipSegment at(int s) => (start: Duration(seconds: s), end: Duration(seconds: s + 30));
+      final first = SkipTimes(intro: at(60), noRecap: true);
+      final second = SkipTimes(
+          recap: at(0), intro: at(200), credits: const Duration(minutes: 40), sameCut: true);
+      final both = first.orElse(second);
+      expect(both.intro, at(60));
+      expect(both.recap, isNull, reason: 'il primo sa che non c\'è');
+      expect(both.credits, const Duration(minutes: 40));
+      expect(both.sameCut, isTrue);
+      expect(const SkipTimes().orElse(second).recap, at(0));
+      expect(second.orElse(first).noRecap, isFalse);
+    });
+  });
+
+  group('le domande', () {
+    final video = _ms(2640000);
+    Future<List<SkipTimes>> load(_Net net, {String endpoint = 'https://x/'}) => _service(net)
+        .load(endpoint: endpoint, tmdbId: '1396', season: 1, episode: 5, video: video)
+        .toList();
+
+    /// La sigla la sa il primo, la coda SkipDB, il riassunto IntroDB.
+    Object? all(Uri url) => switch (url.host) {
+          'x' => {'v': 1, 'imdb': 'tt0455275'},
+          'api.theintrodb.org' => _answer(2640000, intro: [(436269, 466793)]),
+          'api.skipdb.tv' => {
+              'segments': {
+                'intro': _piece(400000, 430000, match: 'exact'),
+                'outro': _piece(2600000, null, match: 'exact'),
+              },
+            },
+          'api.introdb.app' => {'recap': _piece(0, 66000), 'outro': _piece(2500000, 2640000)},
+          _ => null,
+        };
+
+    test('vanno dritte agli archivi: dal nostro server solo il numero IMDb', () async {
+      final net = _Net(all);
+      final times = await load(net);
+      final asked = {for (final u in net.asked) u.host: u.queryParameters};
+      expect(net.asked, hasLength(4));
+      expect(net.asked.firstWhere((u) => u.host == 'x').path, '/v1/series');
+      expect(asked, {
+        'x': {'id': '1396'},
+        'api.theintrodb.org': {
+          'tmdb_id': '1396', 'season': '1', 'episode': '5', 'duration_ms': '2640000',
+          'details': 'true', 'merge_unknown': 'false',
+        },
+        'api.skipdb.tv': {
+          'imdb_id': 'tt0455275', 'season': '1', 'episode': '5', 'duration': '2640',
+        },
+        'api.introdb.app': {'imdb_id': 'tt0455275', 'season': '1', 'episode': '5'},
+      });
+      // Ognuno aggiunge il suo, senza toccare ciò che si sapeva.
+      expect(times.map((t) => t.intro?.end), List.filled(3, _ms(466793)));
+      expect(times.map((t) => t.credits), [null, _ms(2600000), _ms(2600000)]);
+      expect(times.map((t) => t.recap?.end), [null, null, _ms(66000)]);
+    });
+
+    test('chi non risponde non ferma gli altri', () async {
+      Future<SkipTimes> without(String host) async =>
+          (await load(_Net((u) => u.host == host ? null : all(u)))).last;
+      var times = await without('api.theintrodb.org');
+      expect((times.intro?.end, times.credits, times.recap?.end),
+          (_ms(430000), _ms(2600000), _ms(66000)));
+      times = await without('api.skipdb.tv');
+      expect((times.intro?.end, times.credits, times.recap?.end),
+          (_ms(466793), _ms(2500000), _ms(66000)));
+      times = await without('api.introdb.app');
+      expect((times.intro?.end, times.credits, times.recap), (_ms(466793), _ms(2600000), null));
+      expect(_empty((await load(_Net((_) => null))).last), isTrue);
+    });
+
+    test('senza numero IMDb si chiede solo al primo', () async {
+      // Server vecchio, serie che TMDB non conosce, risposta strana, nessun server.
+      for (final answer in [null, {'v': 1}, {'imdb': 'nm1'}, {'imdb': 7}]) {
+        final net = _Net((u) => u.host == 'x' ? answer : all(u));
+        expect((await load(net)).last.intro?.end, _ms(466793));
+        expect(net.asked.map((u) => u.host), unorderedEquals(['x', 'api.theintrodb.org']));
+      }
+      final net = _Net(all);
+      await load(net, endpoint: '');
+      expect(net.asked.single.host, 'api.theintrodb.org');
+    });
   });
 
   test('una serie si cerca per nome: con le etichette, poi senza', () async {
@@ -190,7 +323,9 @@ void main() {
       if (remembered != null) AdultMemory.annota('', AdultMemory.series, 's', remembered);
       final net = _Net((url) => url.host == 'api.theintrodb.org'
           ? _answer(2901000, intro: [(314499, 331126)])
-          : {'items': [{'id': 70523, 't': 'Dark', 'n': 9}]});
+          : url.queryParameters.containsKey('q')
+              ? {'items': [{'id': 70523, 't': 'Dark', 'n': 9}]}
+              : null);
       final container = ProviderContainer(overrides: [
         seriesDetailProvider.overrideWith((ref, id) async => detail),
         skipTimesServiceProvider.overrideWithValue(_service(net)),
@@ -201,22 +336,30 @@ void main() {
       addTearDown(container.dispose);
       if (category != null) await container.read(seriesCategoriesProvider.future);
       final key = (seriesId: 's', episodeId: episode, video: _ms(2901000));
-      container.listen(skipTimesProvider(key), (_, _) {});
-      return (await container.read(skipTimesProvider(key).future), net.asked);
+      SkipTimes? times;
+      container.listen(skipTimesProvider(key), (_, now) => times = now.value);
+      // Chi non deve chiedere niente non finisce mai: gli si dà il tempo di sbagliare.
+      for (var i = 0; i < 20 && times == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      return (times, net.asked);
     }
 
     test('con l\'id del pannello non serve cercare il nome', () async {
       final (times, asked) = await ask(series(tmdbId: '70523'), category: 'Netflix');
       expect(times!.intro, isNotNull);
-      expect(asked.map((u) => u.host), ['api.theintrodb.org']);
-      expect(asked.single.queryParameters['tmdb_id'], '70523');
+      expect(asked.where((u) => u.queryParameters.containsKey('q')), isEmpty);
+      final first = asked.firstWhere((u) => u.host == 'api.theintrodb.org');
+      expect(first.queryParameters['tmdb_id'], '70523');
     });
 
     test('senza id si passa dal nome', () async {
       final (times, asked) = await ask(series(), remembered: false);
       expect(times, isNotNull);
       expect(asked.first.path, '/v1/series');
-      expect(asked.last.queryParameters['tmdb_id'], '70523');
+      expect(asked.first.queryParameters['q'], 'Dark');
+      final first = asked.firstWhere((u) => u.host == 'api.theintrodb.org');
+      expect(first.queryParameters['tmdb_id'], '70523');
     });
 
     test('di una serie per adulti, o mai classificata, non esce niente', () async {

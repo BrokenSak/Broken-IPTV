@@ -52,19 +52,23 @@ class _Times extends SkipTimesService {
   Future<String?> findSeries(String endpoint, String name, int? year) async => '7';
 
   @override
-  Future<SkipTimes?> load({
+  Stream<SkipTimes> load({
+    required String endpoint,
     required String tmdbId,
     required int season,
     required int episode,
     required Duration video,
-  }) async {
+  }) async* {
     asked.add((tmdbId, episode, video.inSeconds));
-    if (episode != 1) return null;
-    return const SkipTimes(
+    if (episode != 1) return;
+    // Un archivio sa la sigla, e un altro, più tardi, il resto.
+    const first = SkipTimes(intro: (start: Duration(seconds: 60), end: Duration(seconds: 100)));
+    yield first;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    yield first.orElse(const SkipTimes(
       recap: (start: Duration(seconds: 20), end: Duration(seconds: 57)),
-      intro: (start: Duration(seconds: 60), end: Duration(seconds: 100)),
       credits: Duration(seconds: 480),
-    );
+    ));
   }
 }
 

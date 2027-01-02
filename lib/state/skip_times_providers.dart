@@ -13,25 +13,30 @@ final skipTimesServiceProvider = Provider<SkipTimesService>((ref) => SkipTimesSe
 /// Una puntata, e quanto dura davvero il suo video.
 typedef PlayedEpisode = ({String seriesId, String episodeId, Duration video});
 
-/// Riassunto, sigla e titoli di coda della puntata; null quando non si sanno.
+/// Riassunto, sigla e titoli di coda della puntata; null quando non si chiedono.
 ///
 /// Si chiede una volta sola: se la rete non c'è, il lettore fa come se i tempi
-/// non esistessero e non insiste.
+/// non esistessero e non insiste. I valori che arrivano dopo il primo riempiono i
+/// buchi, non cambiano ciò che già si sapeva.
 final skipTimesProvider =
-    FutureProvider.autoDispose.family<SkipTimes?, PlayedEpisode>((ref, played) async {
+    StreamProvider.autoDispose.family<SkipTimes?, PlayedEpisode>((ref, played) async* {
+  // Finché non c'è altro da dire.
+  yield null;
   final detail = await ref.read(seriesDetailProvider(played.seriesId).future);
   final episode = [
     for (final season in detail.episodesBySeason.values) ...season,
   ].where((e) => e.id == played.episodeId).firstOrNull;
   // Gli speciali hanno una numerazione diversa in ogni archivio.
-  if (episode == null || episode.season < 1 || episode.episodeNum < 1) return null;
-  if (!ref.mounted || !_isKnownClean(ref, played.seriesId, detail.categoryId)) return null;
+  if (episode == null || episode.season < 1 || episode.episodeNum < 1) return;
+  if (!ref.mounted || !_isKnownClean(ref, played.seriesId, detail.categoryId)) return;
 
   final service = ref.read(skipTimesServiceProvider);
-  final tmdbId = detail.tmdbId ??
-      await service.findSeries(ref.read(syncProvider).endpoint, detail.name, detail.year);
-  if (tmdbId == null || !ref.mounted) return null;
-  return service.load(
+  final endpoint = ref.read(syncProvider).endpoint;
+  final tmdbId =
+      detail.tmdbId ?? await service.findSeries(endpoint, detail.name, detail.year);
+  if (tmdbId == null) return;
+  yield* service.load(
+    endpoint: endpoint,
     tmdbId: tmdbId,
     season: episode.season,
     episode: episode.episodeNum,

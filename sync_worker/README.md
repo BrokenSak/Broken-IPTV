@@ -55,9 +55,11 @@ in Impostazioni → Crediti; le loro regole chiedono anche il logo, da scaricare
 sito TMDB.
 
 Con la stessa chiave l'app trova anche il numero TMDB di una serie dal nome
-(`/v1/series`), quando il pannello non lo manda: le serve per «Salta sigla». I tempi
-invece li chiede da sé a [TheIntroDB](https://theintrodb.org). ⚠️ Non farli passare di
-qui: le loro condizioni d'uso (4.3) vietano i server intermedi.
+(`/v1/series?q=`), quando il pannello non lo manda, e da quello il numero IMDb
+(`/v1/series?id=`): le servono per «Salta riassunto» e «Salta sigla». I tempi invece
+li chiede da sé a [TheIntroDB](https://theintrodb.org), [SkipDB](https://skipdb.tv) e
+[IntroDB](https://introdb.app). ⚠️ Non farli passare di qui: le condizioni d'uso del
+primo (4.3) vietano i server intermedi.
 
 ## Aggiornare dalla versione col pannello
 

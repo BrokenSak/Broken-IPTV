@@ -17,6 +17,7 @@
  *                            esistono già (vedi [legacy])
  *   GET    /v1/discover   -> i consigli della Home (vedi discover.js)
  *   GET    /v1/series?q=  -> le serie con quel nome su TMDB (vedi series.js)
+ *   GET    /v1/series?id= -> il numero IMDb della serie con quel numero TMDB
  *   GET    /health        -> {"ok":true}
  *
  * `<id>` sono 64 cifre esadecimali derivate dal codice (vedi
@@ -24,7 +25,7 @@
  */
 
 import { readDiscover, refreshDiscover } from './discover.js';
-import { searchSeries } from './series.js';
+import { series as lookUpSeries } from './series.js';
 
 const ID_RE = /^[0-9a-f]{64}$/;
 const CODE_RE = /^[A-Z0-9]{12}$/;
@@ -125,7 +126,7 @@ export default {
 
     if (series) {
       if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
-      const { status, body } = await searchSeries(env, searchParams);
+      const { status, body } = await lookUpSeries(env, searchParams);
       return json(body, status);
     }
 

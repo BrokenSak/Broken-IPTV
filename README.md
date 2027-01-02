@@ -49,9 +49,10 @@ Dalla [pagina delle release](https://github.com/BrokenSak/Broken-IPTV/releases/l
 - Nelle playlist M3U gli episodi (`S01E02`, `1x02`) diventano serie
 - **Continua a guardare** e **Ultimi aggiunti** sempre a portata di mano
 - Ripresa della riproduzione dal punto in cui si era rimasti
-- **Salta riassunto**, **Salta sigla** e **Prossimo episodio** al momento giusto, coi tempi di [TheIntroDB](https://theintrodb.org)
-  quando ci sono e valgono per quel video. Guardando una puntata, il dispositivo chiede all'archivio i suoi
-  tempi; se il pannello non dice di che serie si tratta, il nome si cerca su TMDB passando dal nostro server.
+- **Salta riassunto**, **Salta sigla** e **Prossimo episodio** al momento giusto, coi tempi di
+  [TheIntroDB](https://theintrodb.org), [SkipDB](https://skipdb.tv) e [IntroDB](https://introdb.app): ciò che non sa uno lo
+  dicono gli altri, se vale per quel video. Guardando una puntata, il dispositivo chiede a loro i suoi tempi; che
+  serie è (nome, numero IMDb) si cerca su TMDB passando dal nostro server.
   Per le categorie per adulti non si chiede niente
 
 ### 🔍 Esperienza
@@ -108,7 +109,9 @@ flutter build apk --release --flavor stabile
 I consigli della Home usano i dati di [The Movie Database](https://www.themoviedb.org). Questo prodotto usa
 l'API di TMDB ma non è approvato né certificato da TMDB.
 
-I tempi di sigle e titoli di coda vengono da [TheIntroDB](https://theintrodb.org).
+I tempi di riassunti, sigle e titoli di coda vengono da [TheIntroDB](https://theintrodb.org),
+[SkipDB](https://skipdb.tv) e [IntroDB](https://introdb.app); gli ultimi due danno i dati con licenza
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 ## Licenza
 
