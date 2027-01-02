@@ -1,9 +1,9 @@
 {
-  "build": 61,
-  "version": "1.21.0",
-  "notes": "Novità nelle serie: arriva «Salta riassunto», che salta le scene delle puntate precedenti. «Salta sigla» e «Prossimo episodio» compaiono in più puntate, perché ora i tempi arrivano da tre archivi invece di uno.",
+  "build": 62,
+  "version": "1.21.1",
+  "notes": "Quando salti avanti, o premi «Salta sigla», il video riparte da solo: prima con alcuni abbonamenti restava fermo finché non uscivi e rientravi. I pulsanti rispondono al primo tocco anche vicino al bordo.",
   "apk": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.apk",
   "exe": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.exe",
-  "apkSha256": "d5293140937b0285dac78d6afad5f1ee5135a5f853a135e1811f425c20ce09d0",
-  "exeSha256": "7fbc13d72921e7d8c4c5b564a67eb882f55ba8ac0a66c0de6f2b6ca332fd471b"
+  "apkSha256": "b39658db74160bba46bf7cff19b099ddf7a1c6e8c1eb11756d1f1e864c357971",
+  "exeSha256": "36b981d00e16e5085a49639a1e4244ec284a6c5dd2589d86d7a1ccd2942969f4"
 }
