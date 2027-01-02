@@ -141,6 +141,28 @@ void main() {
       await closePlayer(t);
     });
 
+    testWidgets('app chiusa (finestrella tolta): lascia subito il collegamento, e '
+        'riaprendola non riparte da solo', (t) async {
+      writeMkv('${dir.path}/chiusa.mkv', declared: 600);
+      await openPlayer(t,
+          PlayerScreen(streamUrl: panel.url('chiusa.mkv'), vodId: 'chiusa', resumeMs: 60000));
+      expect(await until(t, () => engineTime > 61, 8), isTrue);
+      final asked = panel.requests.length;
+      await t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'com.brokeniptv/pip',
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('onClosed')),
+        (_) {},
+      );
+      expect(await until(t, () => engine('path') == null, 2), isTrue);
+      expect(_saved('chiusa'), greaterThan(60000));
+      leaveApp(t);
+      returnToApp(t);
+      await wait(t, 2);
+      expect(engine('path'), isNull);
+      expect(panel.requests.length, asked);
+      await closePlayer(t);
+    });
+
     testWidgets('finito: risulta visto, e Play lo fa ricominciare', (t) async {
       writeMkv('${dir.path}/corto.mkv', declared: 90);
       await openPlayer(

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/fullscreen.dart';
+import 'core/pip.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'state/adult_lock_provider.dart';
@@ -58,6 +59,7 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
       onPause: () =>
           unawaited(ref.read(syncProvider.notifier).syncIfChanged(leaving: true)),
     );
+    PipService.instance.addClosedListener(_onClosed);
     _syncPoll = Timer.periodic(_syncPollInterval, (_) {
       final shown = WidgetsBinding.instance.lifecycleState;
       if (shown != null && shown != AppLifecycleState.resumed) return;
@@ -96,6 +98,12 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
     });
   }
 
+  /// Chiusa dall'utente, su Android: riaprendola deve sembrare appena avviata.
+  void _onClosed() {
+    _lastUpdateCheck = DateTime.fromMillisecondsSinceEpoch(0);
+    appRouter.go('/home');
+  }
+
   void _onResume() {
     if (Platform.isAndroid) applyAndroidImmersive();
     // The startup check is a one-shot, so an app left open never noticed a
@@ -116,6 +124,7 @@ class _BrokenIptvAppState extends ConsumerState<BrokenIptvApp> {
   @override
   void dispose() {
     _lifecycle?.dispose();
+    PipService.instance.removeClosedListener(_onClosed);
     _syncPoll?.cancel();
     super.dispose();
   }

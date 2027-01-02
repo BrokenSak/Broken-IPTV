@@ -16,6 +16,7 @@ class PipService {
 
   bool _wired = false;
   final List<void Function(bool)> _modeListeners = [];
+  final List<void Function()> _closedListeners = [];
 
   void _ensureWired() {
     if (_wired) return;
@@ -25,6 +26,11 @@ class PipService {
         final inPip = call.arguments == true;
         for (final l in List<void Function(bool)>.of(_modeListeners)) {
           l(inPip);
+        }
+      }
+      if (call.method == 'onClosed') {
+        for (final l in List<void Function()>.of(_closedListeners)) {
+          l();
         }
       }
     });
@@ -71,6 +77,15 @@ class PipService {
       return false;
     }
   }
+
+  /// L'app è stata chiusa, ma il processo e Dart restano vivi: la prossima
+  /// apertura non passa da `main` (vedi MainActivity).
+  void addClosedListener(void Function() listener) {
+    _ensureWired();
+    _closedListeners.add(listener);
+  }
+
+  void removeClosedListener(void Function() listener) => _closedListeners.remove(listener);
 
   void addModeListener(void Function(bool) listener) {
     _ensureWired();

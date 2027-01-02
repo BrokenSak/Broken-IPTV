@@ -16,10 +16,33 @@ class MainActivity : FlutterActivity() {
     private val pipChannelName = "com.brokeniptv/pip"
     private var pipChannel: MethodChannel? = null
 
-    // Set from Dart: true only while a video is playing in phone mode, so
-    // pressing Home drops into Picture-in-Picture instead of just
-    // backgrounding. Never on TV (there PiP makes no sense).
-    private var pipAllowed = false
+    companion object {
+        // ⚠️ Un motore solo per tutta la vita del processo. Di suo Flutter lo
+        // distrugge con la schermata, che Android può togliere e rifare quando
+        // vuole (telefono aperto o chiuso, finestrella tolta) tenendo vivo il
+        // processo. Il lettore video invece restava acceso, orfano: occupava il
+        // collegamento, e al primo errore di rete del video dopo chiamava un'app
+        // che non c'era più — «Callback invoked after it has been deleted» — e
+        // si chiudeva tutto. Cinque volte in un pomeriggio, sul Fold.
+        private var sharedEngine: FlutterEngine? = null
+
+        // Set from Dart: true only while a video is playing in phone mode, so
+        // pressing Home drops into Picture-in-Picture instead of just
+        // backgrounding. Never on TV (there PiP makes no sense).
+        // Sta qui perché vale anche per la schermata rifatta.
+        private var pipAllowed = false
+    }
+
+    override fun provideFlutterEngine(context: Context): FlutterEngine =
+        sharedEngine ?: FlutterEngine(context.applicationContext).also { sharedEngine = it }
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
+    // Chiusa davvero, non rifatta: il motore resta, quindi a Dart va detto.
+    override fun onDestroy() {
+        if (isFinishing) pipChannel?.invokeMethod("onClosed", null)
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -48,6 +71,7 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        if (pipAllowed) updateAutoEnter()
     }
 
     private fun pipSupported(): Boolean =

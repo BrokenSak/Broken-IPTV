@@ -341,12 +341,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     PlaybackActivity.active = true;
     // Only the player is landscape-only on Android: the rest of the app
     // rotates freely. Restored in dispose().
-    if (Platform.isAndroid) {
-      unawaited(SystemChrome.setPreferredOrientations(const [
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]));
-    }
+    _pinLandscape();
     final settings = ref.read(playerSettingsProvider);
     _subtitlesOn = settings.subtitlesEnabled;
     // On Android the volume is the system one, driven by the phone/remote
@@ -482,6 +477,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       onPause: _onBackground,
       onResume: _onReturn,
     );
+    PipService.instance.addClosedListener(_onClosed);
 
     // Phone only: allow Picture-in-Picture while a video is playing — pressing
     // Home drops into a floating window instead of just backgrounding. Never on
@@ -831,7 +827,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     }
   }
 
+  void _pinLandscape() {
+    if (!Platform.isAndroid) return;
+    unawaited(SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]));
+  }
+
+  /// L'app è stata chiusa (finestrella tolta, per esempio). Dart resta vivo e
+  /// questa schermata se ne andrà solo alla prossima apertura: il collegamento va
+  /// lasciato adesso.
+  void _onClosed() {
+    _maybeSaveProgress(force: true);
+    _retryTimer?.cancel();
+    _cancelSeek();
+    _background = true;
+    _reopenOnReturn = false;
+    _release();
+  }
+
   void _onReturn() {
+    // Android può aver rifatto la schermata, che non sa com'era girata.
+    _pinLandscape();
     if (!_background) return;
     _background = false;
     final reopen = _reopenOnReturn;
@@ -1019,6 +1037,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     PlaybackActivity.active = false;
     PipService.instance.setAllowed(false);
     PipService.instance.removeModeListener(_onPipModeChanged);
+    PipService.instance.removeClosedListener(_onClosed);
     // Leaving the player: give rotation back to the system (empty list =
     // platform default, i.e. free rotation).
     if (Platform.isAndroid) {
