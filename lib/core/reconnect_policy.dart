@@ -76,6 +76,10 @@ final _harmless = RegExp(
 /// Il server non permette di spostarsi: né salti né ripresa da metà.
 bool isSeekRefused(String message) => message.startsWith('Cannot seek in this');
 
+/// Uno spostamento che il server ha rifiutato, o a cui non ha risposto. Il motore
+/// lo scrive solo nel registro, e resta ad aspettare un video che non arriva.
+bool isSeekFailure(String message) => message.startsWith('Seek failed');
+
 /// Al posto del video è arrivato un avviso: finiti i collegamenti, certi
 /// pannelli mandano un filmato di pochi secondi. [known] è quanto durava prima.
 bool isPanelNotice(Duration duration, {required Duration known}) =>

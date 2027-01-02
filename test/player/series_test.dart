@@ -174,7 +174,15 @@ void main() {
       bar.onSeek(const Duration(seconds: 25));
       expect(await until(t, () => shows('Salta riassunto'), 5), isTrue);
       expect(shows('Salta sigla'), isFalse);
-      await t.tap(find.text('Salta riassunto'));
+      // Il pulsante non scappa da sotto il dito quando i comandi vanno e vengono,
+      // e si lascia prendere anche appena fuori dal bordo.
+      final button = t.getRect(find.byType(PlayerFloatingAction));
+      for (var i = 0; i < 2; i++) {
+        await t.tapAt(const Offset(800, 300));
+        await wait(t, 0.3);
+        expect(t.getRect(find.byType(PlayerFloatingAction)), button);
+      }
+      await t.tapAt(button.bottomLeft + const Offset(-9, 9));
       expect(await until(t, () => engineTime >= 56.5, 5), isTrue);
       expect(engineTime, lessThan(60));
       await wait(t, 0.3);

@@ -18,6 +18,7 @@ import '../../../core/playback_activity.dart';
 import '../../../data/models/series_item.dart';
 import '../../../data/models/watch_progress.dart';
 import '../../../data/services/m3u_parser.dart' show splitStreamUrl;
+import '../../../data/services/seek_memory.dart';
 import '../../../data/services/skip_times_service.dart';
 import '../../../state/live_providers.dart';
 import '../../../core/ui_mode.dart';
@@ -43,6 +44,15 @@ const double _volumeKeyStep = 5;
 
 /// Quanto si aspetta un altro tasto prima di spostarsi davvero.
 const _seekPause = Duration(milliseconds: 250);
+
+/// Il tempo che serve a un pannello per accorgersi che il collegamento è libero.
+const _reopenPause = Duration(milliseconds: 700);
+
+/// Quanto il pulsante sul video si lascia toccare oltre il suo bordo.
+const _floatingMargin = 14.0;
+
+/// Quanto video tiene pronto il motore.
+const _buffer = 32 << 20;
 
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({
@@ -255,11 +265,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   DateTime? _seekSentAt;
   Timer? _seekTimer;
 
+  /// Dove il video deve ripartire, dopo uno spostamento o una ripresa da metà.
+  /// Null appena scorre davvero.
+  Duration? _settling;
+
+  /// [_settling] viene da uno spostamento, non da un'apertura.
+  bool _settlingSeek = false;
+
+  /// Il motore ha detto che uno spostamento è fallito.
+  bool _seekFailed = false;
+
+  /// L'ultima posizione detta dal motore.
+  Duration? _heard;
+
   /// Il server tiene aperto il collegamento senza mandare più niente.
   Timer? _stallTimer;
   Duration? _stallPosition;
   int _stallTicks = 0;
-  static const _stallCheck = Duration(seconds: 5);
+  static const _stallCheck = Duration(seconds: 1);
 
   /// App in secondo piano. Solo Android: su Windows la finestra ridotta a icona
   /// non arriva a questo stato, e l'audio continua.
@@ -300,6 +323,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// Un file scaricato: niente rete, niente da ricollegare.
   bool get _isLocal => !_currentUrl.contains('://');
 
+  /// Film e serie, dove di memoria ce n'è: in 32 MB ci stanno quaranta secondi, e
+  /// saltare una sigla chiedeva quasi sempre un collegamento nuovo.
+  bool get _roomy => !_isLive && !isTvMode();
+
   /// È caduto e fra poco si ricollega.
   bool get _waitingRetry => _retryTimer?.isActive ?? false;
 
@@ -339,13 +366,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     // `ref` (it can throw and abort teardown).
     _sync = ref.read(syncProvider.notifier);
 
-    _player = Player();
+    _player = Player(
+      configuration: PlayerConfiguration(bufferSize: _roomy ? 2 * _buffer : _buffer),
+    );
     _controller = VideoController(_player);
     // The desktop boost needs headroom above mpv's default `volume-max` of
     // 130: raise the ceiling to UI 100% × boost, then re-apply the remembered
     // volume — a set issued before the new ceiling landed would have been
     // clamped to the old one.
     final native = _player.platform;
+    if (_roomy && native is NativePlayer) {
+      // Quello già visto: il doppio serve solo in avanti.
+      unawaited(native
+          .setProperty('demuxer-max-back-bytes', '$_buffer')
+          .catchError((_) {}));
+    }
     if (!Platform.isAndroid && native is NativePlayer) {
       unawaited(native
           .setProperty('volume-max', (100 * _volumeBoost).round().toString())
@@ -361,6 +396,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _player.stream.error.listen((message) {
         if (mounted && !_loading) _onStreamError(message);
       }),
+      _player.stream.log.listen((line) {
+        if (!mounted || !isSeekFailure(line.text)) return;
+        _seekFailed = true;
+        if (!_loading && _settling != null && _settlingSeek) _onStuck();
+      }),
       _player.stream.completed.listen((completed) {
         if (mounted && !_loading && completed) unawaited(_onStreamEnd());
       }),
@@ -374,7 +414,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (mounted && h != _videoHeight) setState(() => _videoHeight = h);
       }),
       _player.stream.playing.listen((playing) {
-        if (mounted) setState(() => _playing = playing);
+        if (!mounted) return;
+        setState(() => _playing = playing);
+        // Da fermo i comandi non si nascondono: ripartito, sì.
+        if (playing && _controlsVisible) _scheduleHide();
       }),
       _player.stream.position.listen((position) {
         // In attesa di riprovare, è ancora del video caduto.
@@ -484,7 +527,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   /// Apre [url] da [_pointMs] (la diretta non ha un punto).
-  Future<void> _open(String url) async {
+  Future<void> _open(String url, {bool play = true}) async {
     final opening = ++_openings;
     _cancelSeek();
     _currentUrl = url;
@@ -493,6 +536,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _progressed = false;
     _ended = false;
     _openedAtMs = _isLive ? 0 : _pointMs;
+    _settling = _openedAtMs > 0 ? Duration(milliseconds: _openedAtMs) : null;
+    _settlingSeek = false;
+    _seekFailed = false;
+    _heard = null;
     _duration = Duration.zero;
     _stallTicks = 0;
     _autoAudioApplied = false;
@@ -512,7 +559,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       // Partire da zero e spostarsi dopo erano due collegamenti al pannello, e
       // in mezzo una posizione falsa che poteva finire salvata.
       start: _openedAtMs > 0 ? Duration(milliseconds: _openedAtMs) : null,
-    ));
+    ), play: play);
     _player.setRate(_rate);
     // Apply the remembered volume to the new media.
     _applyVolume(_volume);
@@ -524,6 +571,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _onPosition(Duration position) {
     final ms = position.inMilliseconds;
     if (!_started) _onStarted(ms);
+    final step = position - (_heard ?? position);
+    _heard = position;
     final target = _seekTarget;
     if (target != null) {
       // Finché lo spostamento non è arrivato, queste sono le posizioni di prima.
@@ -533,6 +582,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       if (!arrived && DateTime.now().difference(sent) < const Duration(seconds: 3)) return;
       if (arrived) _keepPointMs = 0;
       _cancelSeek();
+    }
+    if (_settling != null) {
+      // Il motore dice «sono arrivato» prima di avere il video, e se il server lo
+      // rifiuta può perfino dire di essere alla fine. Conta solo se scorre.
+      if (step <= Duration.zero || step > const Duration(seconds: 1)) return;
+      _settling = null;
     }
     if ((ms - _openedAtMs).abs() > 1500) _progressed = true;
     if (!_isNotice) {
@@ -597,6 +652,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       return;
     }
     final position = Duration(milliseconds: _pointMs);
+    if (_settling != null &&
+        _settlingSeek &&
+        !_isLocal &&
+        _duration - position > const Duration(seconds: 30)) {
+      // Non è la fine: il server ha rifiutato lo spostamento.
+      _onStuck();
+      return;
+    }
     switch (streamEnd(
       position: position,
       duration: _duration,
@@ -635,6 +698,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _reopenOnReturn = true;
       return;
     }
+    _release();
     // Un file che non si apre adesso non si apre nemmeno fra tre secondi.
     final delay = _isLocal ? null : _reconnect.next();
     if (delay == null) {
@@ -647,6 +711,41 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _buffering = true;
     });
     _retryTimer = Timer(delay, _reopen);
+  }
+
+  /// Lascia il collegamento. Molti pannelli ne concedono uno: finché il vecchio è
+  /// aperto rifiutano il nuovo.
+  void _release() {
+    _openings++;
+    _loading = true;
+    unawaited(_player.stop());
+  }
+
+  /// È arrivato, ma il video non scorre.
+  void _onStuck() {
+    if (!_settlingSeek || _isLocal) {
+      _onDrop();
+      return;
+    }
+    // Una rete soltanto lenta non è un pannello che rifiuta.
+    if (_seekFailed) SeekMemory.refused(_currentUrl);
+    _reopenToSeek();
+  }
+
+  /// Si sposta come chi esce e rientra: lascia il collegamento, aspetta che il
+  /// pannello se ne accorga, e riapre da [_pointMs].
+  void _reopenToSeek() {
+    final play = _playing || _ended;
+    _cancelSeek();
+    _release();
+    setState(() {
+      _ended = false;
+      _buffering = true;
+    });
+    _retryTimer?.cancel();
+    _retryTimer = Timer(_reopenPause, () {
+      if (mounted) unawaited(_open(_currentUrl, play: play));
+    });
   }
 
   void _fail(String text) {
@@ -692,17 +791,28 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// Certi server tengono aperto il collegamento e smettono di mandare video
   /// senza che il motore se ne accorga: la rotella girava per sempre.
   void _checkStall() {
-    final waiting = _running && !_background && _seekTarget == null && !_waitingRetry;
+    final waiting = _running &&
+        !_background &&
+        !_waitingRetry &&
+        (_seekTarget == null || _seekSentAt != null);
     if (!waiting || _position != _stallPosition) {
       _stallPosition = _position;
       _stallTicks = 0;
       return;
     }
     _stallTicks++;
-    final limit = Duration(seconds: _isLive && _started ? 20 : 30);
+    final settling = _settling != null && _started;
+    final limit = Duration(
+        seconds: switch (settling) {
+      true when _seekFailed => 3,
+      // Il motore può restare ad aspettare il collegamento di prima, muto, senza
+      // nemmeno provare a spostarsi.
+      true when _settlingSeek => 8,
+      _ => _isLive && _started ? 20 : 30,
+    });
     if (_stallCheck * _stallTicks < limit) return;
     _stallTicks = 0;
-    _onDrop();
+    settling ? _onStuck() : _onDrop();
   }
 
   void _onBackground() {
@@ -985,7 +1095,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _seekTimer = Timer(_seekPause, _sendSeek);
   }
 
-  void _sendSeek() {
+  Future<void> _sendSeek() async {
     final to = _seekTarget;
     if (to == null || !mounted) return;
     // Sta ancora aprendo, o aspetta di ricollegarsi (allora riparte da
@@ -994,12 +1104,34 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _seekTimer = Timer(_seekPause, _sendSeek);
       return;
     }
+    if (!_isLocal && SeekMemory.mustReopen(_currentUrl)) {
+      final cached = await _isCached(to);
+      // Intanto si può aver cambiato video, o punto.
+      if (!mounted || _seekTarget != to || _loading || _waitingRetry) return;
+      if (!cached) {
+        _reopenToSeek();
+        return;
+      }
+    }
+    _settling = to;
+    _settlingSeek = true;
+    _seekFailed = false;
     _seekSentAt = DateTime.now();
     _player.seek(to);
     // A fine video il motore è in pausa: chi torna indietro vuole riguardare.
     if (_ended) {
       _ended = false;
       _player.play();
+    }
+  }
+
+  Future<bool> _isCached(Duration to) async {
+    final native = _player.platform;
+    if (native is! NativePlayer) return false;
+    try {
+      return isCached(await native.getProperty('demuxer-cache-state'), to);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -1443,6 +1575,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     // No floating shortcut while a list overlay is open: it would be an extra
     // D-pad stop *outside* the panel, stranding the focus behind it.
     final showFloating = (showNext || showRestart || skip != null) && !overlayOpen;
+    final onFloating = showNext
+        ? _playNextEpisode
+        : skip != null
+            ? () => _seekTo(skip.to)
+            : _restartFromStart;
 
     // Windows fullscreen: no arrow parked on top of the video. It reappears
     // with the controls (a click or any key brings them back).
@@ -1605,6 +1742,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   // panel, not wander onto the buttons behind it.
                   child: ExcludeFocus(
                     excluding: !_controlsVisible || overlayOpen,
+                    // Chi sta toccando un comando non se lo vede sparire sotto il
+                    // dito.
+                    child: Listener(
+                    onPointerDown: (_) => _scheduleHide(),
                     child: Column(
                     children: [
                       PlayerTopBar(
@@ -1617,7 +1758,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       ),
                       const Spacer(),
                       PlayerControlsPanel(
-                        playing: _running,
+                        playing: _running || _waitingRetry,
                         isLive: _isLive,
                         channelListOpen: _channelListOpen,
                         onChannelList: _isLive
@@ -1665,6 +1806,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     ],
                   ),
                   ),
+                  ),
                 ),
               ),
               // Floating shortcuts, above the controls layer and outside its
@@ -1673,10 +1815,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 AnimatedPositioned(
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOut,
-                  right: 20,
-                  // Sit clear of the controls box when it is up.
-                  bottom: _controlsVisible ? 150 : 40,
-                  child: PlayerFloatingAction(
+                  right: 20 - _floatingMargin,
+                  // Sit clear of the controls box when it is up. ⚠️ Col dito
+                  // sempre, comandi o no: scendeva di 110 punti proprio mentre lo
+                  // si toccava, e quel tocco finiva nel vuoto.
+                  bottom: (_controlsVisible || !isTvMode() ? 150 : 40) - _floatingMargin,
+                  // Un dito è più largo del pulsante: vale anche il bordo.
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onFloating,
+                    child: Padding(
+                    padding: const EdgeInsets.all(_floatingMargin),
+                    child: PlayerFloatingAction(
                     focusNode: _floatingActionNode,
                     icon: showNext
                         ? Icons.skip_next
@@ -1686,11 +1836,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     label: showNext
                         ? 'Prossimo episodio'
                         : skip?.label ?? 'Ricomincia da capo',
-                    onPressed: showNext
-                        ? _playNextEpisode
-                        : skip != null
-                            ? () => _seekTo(skip.to)
-                            : _restartFromStart,
+                    onPressed: onFloating,
+                  ),
+                  ),
                   ),
                 ),
               // Live channel list overlay (zap without leaving the player).

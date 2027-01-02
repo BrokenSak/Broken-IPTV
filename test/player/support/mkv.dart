@@ -29,13 +29,15 @@ class MkvTrack {
 /// progetto.
 ///
 /// [declared] è la durata scritta nell'intestazione, [actual] quanta roba c'è
-/// davvero: con [actual] più corto è un film che si interrompe a metà.
+/// davvero: con [actual] più corto è un film che si interrompe a metà. Con
+/// [index] c'è l'indice, e il motore si sposta chiedendo il punto al server.
 File writeMkv(
   String path, {
   required int declared,
   int? actual,
   List<MkvTrack> tracks = const [MkvTrack.audio('ita')],
   Set<int> brokenPackets = const {},
+  bool index = false,
 }) {
   final out = BytesBuilder(copy: false)
     ..add(_element(0x1A45DFA3, [
@@ -48,7 +50,9 @@ File writeMkv(
       ..._uint(0x4285, 2),
     ]))
     // Segmento di lunghezza ignota.
-    ..add([..._bytes(0x18538067), 0x01, for (var i = 0; i < 7; i++) 0xff])
+    ..add([..._bytes(0x18538067), 0x01, for (var i = 0; i < 7; i++) 0xff]);
+  final start = out.length;
+  out
     ..add(_element(0x1549A966, [
       ..._uint(0x2AD7B1, 1000000),
       ..._float(0x4489, declared * 1000),
@@ -76,6 +80,7 @@ File writeMkv(
   final silence = Uint8List(800)..fillRange(0, 800, 128);
   final mp2 = Uint8List(576)..setAll(0, [0xff, 0xfd, 0xa4]);
   final broken = Uint8List(576)..fillRange(0, 576, 0x55);
+  final clusters = <List<int>>[];
   for (var second = 0; second < (actual ?? declared); second++) {
     final from = second * 1000;
     final cluster = BytesBuilder(copy: false)..add(_uint(0xE7, from));
@@ -97,8 +102,24 @@ File writeMkv(
         ..._uint(0x9B, 900),
       ]));
     }
-    out.add(_element(0x1F43B675, cluster.toBytes()));
+    clusters.add(_element(0x1F43B675, cluster.toBytes()));
   }
+  if (index) {
+    List<int> cues(int first) {
+      var at = first;
+      return _element(0x1C53BB6B, [
+        for (final (second, c) in clusters.indexed)
+          ..._element(0xBB, [
+            ..._wide(0xB3, second * 1000),
+            ..._element(0xB7, [..._uint(0xF7, 1), ..._wide(0xF1, (at += c.length) - c.length)]),
+          ]),
+      ]);
+    }
+
+    // I numeri sono tutti larghi uguali: la lunghezza non cambia coi valori.
+    out.add(cues(out.length - start + cues(0).length));
+  }
+  clusters.forEach(out.add);
   return File(path)..writeAsBytesSync(out.toBytes());
 }
 
@@ -119,6 +140,8 @@ List<int> _element(int id, List<int> data) => [
     ];
 
 List<int> _uint(int id, int v) => _element(id, _bytes(v));
+List<int> _wide(int id, int v) =>
+    _element(id, (ByteData(8)..setUint64(0, v)).buffer.asUint8List());
 List<int> _text(int id, String s) => _element(id, s.codeUnits);
 List<int> _float(int id, num v) =>
     _element(id, (ByteData(8)..setFloat64(0, v.toDouble())).buffer.asUint8List());

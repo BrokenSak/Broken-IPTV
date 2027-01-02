@@ -185,6 +185,10 @@ class _TvFocusableState extends State<TvFocusable> {
                 onEnter: _hoverEnabled ? (_) => setState(() => _hovered = true) : null,
                 onExit: _hoverEnabled ? (_) => setState(() => _hovered = false) : null,
                 child: GestureDetector(
+                  // ⚠️ Tutta la casella, non solo ciò che ci è disegnato: di
+                  // un'icona col suo margine rispondevano 24 punti su 44, e il
+                  // dito caduto sul bordo non faceva niente.
+                  behavior: HitTestBehavior.opaque,
                   onTap: widget.onTap,
                   onLongPress: widget.onLongPress,
                   // Momentary press feedback (touch on phone, click on Windows).

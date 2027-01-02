@@ -40,7 +40,17 @@ void engineTests(String name, void Function() body) {
       TestWidgetsFlutterBinding.instance as LiveTestWidgetsFlutterBinding;
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
+  // ⚠️ Solo in sviluppo, media_kit lascia un file col numero del processo. Se
+  // Windows riusa quel numero, chi arriva dopo ci legge un indirizzo morto e cade.
+  final leftover = File('${Directory.systemTemp.path}/'
+      'com.alexmercerind.media_kit.NativeReferenceHolder.$pid');
+  void forget() {
+    if (leftover.existsSync()) leftover.deleteSync();
+  }
+
+  tearDownAll(forget);
   setUpAll(() async {
+    forget();
     NativePlayer.test = true; // niente video, niente suono
     MediaKit.ensureInitialized(libmpv: _library.absolute.path);
     _mpv = generated.MPV(DynamicLibrary.open(_library.absolute.path));
@@ -183,13 +193,27 @@ class FakePanel {
   /// Dopo questi byte tiene aperto il collegamento e non manda più niente.
   int? hangAfter;
 
+  /// Dopo questi byte manda il resto piano piano, dieci volte più svelto di
+  /// quanto si guarda: il collegamento resta aperto, come quelli veri.
+  int? slowAfter;
+
+  /// Un collegamento per volta: finché ce n'è uno aperto, gli altri li rifiuta.
+  /// Quelli appena nati non contano, perché il motore ne apre più d'uno già per
+  /// leggere l'indice.
+  bool single = false;
+
+  /// Quanti collegamenti ha rifiutato perché ce n'era già uno.
+  int turnedAway = 0;
+  final _since = <Socket, DateTime>{};
+
   /// [path] può avere cartelle davanti: conta l'ultimo pezzo.
   String url(String path) => 'http://127.0.0.1:${_server.port}/$path';
 
   Future<void> stop() async {
-    for (final s in _open) {
+    for (final s in _open.toList()) {
       s.destroy();
     }
+    _open.clear();
     await _server.close(force: true);
   }
 
@@ -198,6 +222,12 @@ class FakePanel {
     final file = File('${dir.path}/${q.uri.pathSegments.last}');
     if (refuse != null || !file.existsSync()) {
       q.response.statusCode = refuse ?? 404;
+      return q.response.close();
+    }
+    if (single &&
+        _since.values.any((t) => DateTime.now().difference(t) > const Duration(seconds: 1))) {
+      turnedAway++;
+      q.response.statusCode = 403;
       return q.response.close();
     }
     final data = file.readAsBytesSync();
@@ -211,14 +241,32 @@ class FakePanel {
             ? '200 OK\r\nAccept-Ranges: bytes\r\n'
             : '206 Partial Content\r\nAccept-Ranges: bytes\r\n'
                 'Content-Range: bytes $from-${data.length - 1}/${data.length}\r\n';
+    final limit = hangAfter ?? slowAfter;
     final socket = await q.response.detachSocket(writeHeaders: false);
     _open.add(socket);
+    if (single) {
+      _since[socket] = DateTime.now();
+      void gone([Object? _]) {
+        _since.remove(socket);
+        _open.remove(socket);
+      }
+
+      socket.listen((_) {}, onDone: gone, onError: gone);
+    }
     socket
       ..add('HTTP/1.1 ${head}Content-Length: ${data.length - from}\r\n'
               'Connection: close\r\n\r\n'
           .codeUnits)
-      ..add(data.sublist(from, hangAfter == null ? null : (from + hangAfter!).clamp(from, data.length)));
+      ..add(data.sublist(from, limit == null ? null : (from + limit).clamp(from, data.length)));
     await socket.flush();
+    if (slowAfter != null) {
+      const piece = 8 << 10;
+      for (var at = from + limit!; at < data.length && _open.contains(socket); at += piece) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        socket.add(data.sublist(at, (at + piece).clamp(at, data.length)));
+        await socket.flush();
+      }
+    }
     if (hangAfter == null) await socket.close();
   }
 }
