@@ -13,7 +13,7 @@ final skipTimesServiceProvider = Provider<SkipTimesService>((ref) => SkipTimesSe
 /// Una puntata, e quanto dura davvero il suo video.
 typedef PlayedEpisode = ({String seriesId, String episodeId, Duration video});
 
-/// Sigla e titoli di coda della puntata; null quando non si sanno.
+/// Riassunto, sigla e titoli di coda della puntata; null quando non si sanno.
 ///
 /// Si chiede una volta sola: se la rete non c'è, il lettore fa come se i tempi
 /// non esistessero e non insiste.

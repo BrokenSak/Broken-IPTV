@@ -61,6 +61,7 @@ class _Times extends SkipTimesService {
     asked.add((tmdbId, episode, video.inSeconds));
     if (episode != 1) return null;
     return const SkipTimes(
+      recap: (start: Duration(seconds: 20), end: Duration(seconds: 57)),
       intro: (start: Duration(seconds: 60), end: Duration(seconds: 100)),
       credits: Duration(seconds: 480),
     );
@@ -158,6 +159,23 @@ void main() {
       expect(shows('Salta sigla'), isFalse);
       expect(shows('Ricomincia da capo'), isFalse);
       expect(times.asked, [('7', 1, 600)], reason: 'una domanda per puntata');
+      await closePlayer(t, container);
+    });
+
+    testWidgets('salta riassunto: dopo la scena in mezzo tocca alla sigla', (t) async {
+      writeMkv('${dir.path}/e1.mkv', declared: 600);
+      final container = await _open(t, 'riassunto', resumeMs: 0, times: _Times());
+      final bar = t.widget<PlayerControlsPanel>(
+          find.byType(PlayerControlsPanel, skipOffstage: false));
+      bar.onSeek(const Duration(seconds: 25));
+      expect(await until(t, () => shows('Salta riassunto'), 5), isTrue);
+      expect(shows('Salta sigla'), isFalse);
+      await t.tap(find.text('Salta riassunto'));
+      expect(await until(t, () => engineTime >= 56.5, 5), isTrue);
+      expect(engineTime, lessThan(60));
+      await wait(t, 0.3);
+      expect(shows('Salta riassunto'), isFalse);
+      expect(await until(t, () => shows('Salta sigla'), 8), isTrue);
       await closePlayer(t, container);
     });
 

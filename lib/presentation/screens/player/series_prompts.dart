@@ -33,16 +33,26 @@ bool shouldShowNextEpisode({
   return position >= (credits ?? duration - creditsWindow);
 }
 
-/// Se proporre «Salta sigla».
+/// Cosa si può saltare adesso, il riassunto o la sigla, e dove si arriva.
+///
+/// Uno alla volta: di solito vengono uno dopo l'altra, ma nell'archivio a volte si
+/// accavallano, e lì vale il riassunto.
 ///
 /// ⚠️ Solo coi tempi veri di quella puntata. I pannelli non li danno, e tirare a
 /// indovinare (un tempo fisso, il punto della puntata prima) finiva sempre nel
 /// posto sbagliato: per questo il pulsante era stato tolto.
-bool shouldShowSkipIntro({
+({String label, Duration to})? skippableAt(
+  Duration position, {
+  required ({Duration start, Duration end})? recap,
   required ({Duration start, Duration end})? intro,
-  required Duration position,
-}) =>
+}) {
+  for (final (label, segment) in [('Salta riassunto', recap), ('Salta sigla', intro)]) {
     // Negli ultimi due secondi non c'è più niente da saltare.
-    intro != null &&
-    position >= intro.start &&
-    position < intro.end - const Duration(seconds: 2);
+    if (segment != null &&
+        position >= segment.start &&
+        position < segment.end - const Duration(seconds: 2)) {
+      return (label: label, to: segment.end);
+    }
+  }
+  return null;
+}

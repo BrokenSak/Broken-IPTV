@@ -2,7 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:broken_iptv/presentation/screens/player/series_prompts.dart';
 
-/// Rules for the floating "Prossimo episodio" and "Salta sigla" shortcuts.
+/// Rules for the floating "Prossimo episodio", "Salta riassunto" and "Salta sigla"
+/// shortcuts.
 void main() {
   const episode = Duration(minutes: 42);
 
@@ -44,12 +45,39 @@ void main() {
     expect(nextAt(early, credits: early, hasNext: false), isFalse);
   });
 
-  test('salta sigla: solo dentro la sigla, e solo se si sa dov\'è', () {
-    const intro = (start: Duration(seconds: 60), end: Duration(seconds: 100));
-    bool at(int seconds) =>
-        shouldShowSkipIntro(intro: intro, position: Duration(seconds: seconds));
-    expect([59, 60, 97, 98, 100].map(at), [false, true, true, false, false]);
-    expect(shouldShowSkipIntro(intro: null, position: const Duration(seconds: 70)), isFalse);
+  group('salta riassunto e salta sigla', () {
+    ({Duration start, Duration end}) from(int start, int end) =>
+        (start: Duration(seconds: start), end: Duration(seconds: end));
+    (String, int)? at(int seconds,
+        {({Duration start, Duration end})? recap, ({Duration start, Duration end})? intro}) {
+      final skip = skippableAt(Duration(seconds: seconds), recap: recap, intro: intro);
+      return skip == null ? null : (skip.label, skip.to.inSeconds);
+    }
+
+    test('solo lì dentro, e solo se si sa dove sono', () {
+      const sigla = ('Salta sigla', 100), riassunto = ('Salta riassunto', 100);
+      expect([59, 60, 97, 98, 100].map((s) => at(s, intro: from(60, 100))),
+          [null, sigla, sigla, null, null]);
+      expect([59, 60, 97, 98, 100].map((s) => at(s, recap: from(60, 100))),
+          [null, riassunto, riassunto, null, null]);
+      expect(at(70), isNull);
+    });
+
+    test('uno dopo l\'altra: da uno si arriva all\'altra', () {
+      // Dexter 2x4: il riassunto finisce due secondi prima della sigla.
+      final recap = from(0, 101), intro = from(103, 209);
+      expect(at(0, recap: recap, intro: intro), ('Salta riassunto', 101));
+      expect(at(101, recap: recap, intro: intro), isNull);
+      expect(at(103, recap: recap, intro: intro), ('Salta sigla', 209));
+    });
+
+    test('accavallati vale il riassunto, e non si torna indietro', () {
+      // The 100, 1x5.
+      final recap = from(2, 70), intro = from(0, 40);
+      expect(at(1, recap: recap, intro: intro), ('Salta sigla', 40));
+      expect(at(40, recap: recap, intro: intro), ('Salta riassunto', 70));
+      expect(at(70, recap: recap, intro: intro), isNull);
+    });
   });
 
   test('needs a next episode to exist', () {

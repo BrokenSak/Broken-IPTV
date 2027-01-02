@@ -193,7 +193,7 @@ class PlayerTopBar extends ConsumerWidget {
   }
 }
 
-/// Floating action over the video ("Salta sigla" / "Prossimo episodio" /
+/// Floating action over the video ("Salta ..." / "Prossimo episodio" /
 /// "Ricomincia da capo").
 ///
 /// Deliberately shown even while the controls are hidden — that is the whole

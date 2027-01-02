@@ -173,7 +173,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// [_claimRootFocus] and [PlayerRootFocus].
   final FocusNode _rootNode = FocusNode(debugLabel: 'player.root');
 
-  /// The floating shortcut ("Prossimo episodio" / "Salta sigla" / "Ricomincia").
+  /// The floating shortcut ("Prossimo episodio" / "Salta riassunto" / "Salta
+  /// sigla" / "Ricomincia").
   /// Focused on TV as soon as it appears (with the controls down), so OK
   /// presses it.
   final FocusNode _floatingActionNode = FocusNode(debugLabel: 'player.floating');
@@ -1335,7 +1336,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _timed = (seriesId: seriesId, episodeId: episodeId, video: _duration);
   }
 
-  /// Sigla e titoli di coda della puntata in corso, se si sanno.
+  /// Riassunto, sigla e titoli di coda della puntata in corso, se si sanno.
   SkipTimes? get _skipTimes {
     final timed = _timed;
     if (timed == null || timed.episodeId != _currentEpisodeId) return null;
@@ -1355,11 +1356,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         credits: credits,
         creditsWindow: window,
       );
-
-  void _skipIntro() {
-    final intro = _skipTimes?.intro;
-    if (intro != null) _seekTo(intro.end);
-  }
 
   void _playNextEpisode() {
     final next = _findNextEpisode();
@@ -1433,18 +1429,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
     // One floating shortcut at a time (bottom-right, over the video, independent
     // of the controls bar): "Prossimo episodio" over the end credits, "Ricomincia
-    // da capo" just after a resume, "Salta sigla" over the intro (see
-    // series_prompts). ⚠️ "Ricomincia" prima della sigla e mai dopo: il pulsante è
-    // lo stesso, col fuoco addosso, e un OK di troppo ricomincerebbe la puntata.
+    // da capo" just after a resume, "Salta riassunto" and "Salta sigla" over the
+    // opening (see series_prompts). ⚠️ "Ricomincia" prima di quei due e mai dopo: il
+    // pulsante è lo stesso, col fuoco addosso, e un OK di troppo ricomincerebbe la
+    // puntata.
     final showNext = _nextEpisodeDue;
     final overlayOpen = _channelListOpen || _episodeListOpen;
     final showRestart = _showRestart && !showNext;
-    final showIntro = !showNext &&
-        !showRestart &&
-        shouldShowSkipIntro(intro: _skipTimes?.intro, position: _position);
+    final times = _skipTimes;
+    final skip = showNext || showRestart
+        ? null
+        : skippableAt(_position, recap: times?.recap, intro: times?.intro);
     // No floating shortcut while a list overlay is open: it would be an extra
     // D-pad stop *outside* the panel, stranding the focus behind it.
-    final showFloating = (showNext || showRestart || showIntro) && !overlayOpen;
+    final showFloating = (showNext || showRestart || skip != null) && !overlayOpen;
 
     // Windows fullscreen: no arrow parked on top of the video. It reappears
     // with the controls (a click or any key brings them back).
@@ -1460,12 +1458,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     // there's no way to jump to the next episode mid-play (user request).
     final showInlineNext = hasNext && !showNext;
 
-    // On TV, auto-focus "Prossimo episodio" and "Salta sigla" (one press each).
+    // On TV, auto-focus "Prossimo episodio" and the two "Salta" (one press each).
     // NOT "Ricomincia": auto-focusing it would mean that when the controls hide
     // after 5s, a stray OK restarts the video by mistake. The Ricomincia chip is
     // still reachable with an arrow / tap.
     if (isTvMode()) {
-      final takesFocus = showNext || showIntro;
+      final takesFocus = showNext || skip != null;
       if (takesFocus && !_floatingFocusRequested && !_controlsVisible) {
         _floatingFocusRequested = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1682,18 +1680,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     focusNode: _floatingActionNode,
                     icon: showNext
                         ? Icons.skip_next
-                        : showIntro
+                        : skip != null
                             ? Icons.fast_forward
                             : Icons.replay,
                     label: showNext
                         ? 'Prossimo episodio'
-                        : showIntro
-                            ? 'Salta sigla'
-                            : 'Ricomincia da capo',
+                        : skip?.label ?? 'Ricomincia da capo',
                     onPressed: showNext
                         ? _playNextEpisode
-                        : showIntro
-                            ? _skipIntro
+                        : skip != null
+                            ? () => _seekTo(skip.to)
                             : _restartFromStart,
                   ),
                 ),

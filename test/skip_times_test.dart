@@ -39,10 +39,16 @@ class _Net implements HttpClientAdapter {
 
 SkipTimesService _service(_Net net) => SkipTimesService(dio: Dio()..httpClientAdapter = net);
 
-Map<String, Object?> _answer(int duration, {List<(int?, int?)> intro = const [], List<(int?, int?)> credits = const []}) => {
+Map<String, Object?> _answer(
+  int duration, {
+  List<(int?, int?)> recap = const [],
+  List<(int?, int?)> intro = const [],
+  List<(int?, int?)> credits = const [],
+}) =>
+    {
       'type': 'tv',
       'group_duration_ms': duration,
-      for (final (kind, list) in [('intro', intro), ('credits', credits)])
+      for (final (kind, list) in [('recap', recap), ('intro', intro), ('credits', credits)])
         kind: [
           for (final (start, end) in list) {'start_ms': start, 'end_ms': end, 'confidence': 0.8},
         ],
@@ -85,6 +91,23 @@ void main() {
       expect(times.credits, _ms(3082864));
     });
 
+    test('il riassunto, anche da solo', () {
+      // Prison Break 1x5.
+      final times = readSkipTimes(
+          _answer(2640000, recap: [(0, 66639)], intro: [(436269, 466793)]), _ms(2640000))!;
+      expect(times.recap, (start: Duration.zero, end: _ms(66639)));
+      expect(times.intro, (start: _ms(436269), end: _ms(466793)));
+      final alone = readSkipTimes(_answer(2640000, recap: [(null, 66639)]), _ms(2640000))!;
+      expect((alone.recap?.end, alone.intro, alone.credits), (_ms(66639), null, null));
+    });
+
+    test('riassunto da zero a zero: la puntata non ce l\'ha', () {
+      final times = readSkipTimes(
+          _answer(2640000, recap: [(0, 0)], intro: [(436269, 466793)]), _ms(2640000))!;
+      expect(times.recap, isNull);
+      expect(times.intro, isNotNull);
+    });
+
     test('quelli senza senso si scartano, e i buoni accanto restano', () {
       // Stranger Things 1x2: una coda segnata sulla sigla, più quella giusta.
       final mixed = _answer(3300000, credits: [(275985, 324887), (3193450, null)]);
@@ -98,6 +121,10 @@ void main() {
         _answer(3300000, intro: [(0, 2000)]),
         _answer(3300000, intro: [(0, 600000)]),
         _answer(3300000, intro: [(2900000, 2960000)]),
+        // Fallout 2x1: quasi sei minuti di «riassunto».
+        _answer(3300000, recap: [(6000, 357000)]),
+        _answer(3300000, recap: [(2900000, 2960000)]),
+        _answer(3300000, recap: [(0, 0)]),
         _answer(3300000),
         <String, Object?>{'group_duration_ms': 3300000, 'intro': 'boh', 'credits': [1, {'start_ms': 'x'}]},
       ]) {

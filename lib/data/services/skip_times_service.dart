@@ -2,12 +2,18 @@ import 'package:dio/dio.dart';
 
 import '../../core/title_match.dart';
 
-/// Dove stanno sigla e titoli di coda in **questo** video. Ciò che manca non si
-/// sa, o non tornava.
-class SkipTimes {
-  const SkipTimes({this.intro, this.credits});
+/// Un pezzo di video che si può saltare.
+typedef SkipSegment = ({Duration start, Duration end});
 
-  final ({Duration start, Duration end})? intro;
+/// Dove stanno riassunto, sigla e titoli di coda in **questo** video. Ciò che
+/// manca non si sa, o non tornava.
+class SkipTimes {
+  const SkipTimes({this.recap, this.intro, this.credits});
+
+  /// «Nelle puntate precedenti».
+  final SkipSegment? recap;
+
+  final SkipSegment? intro;
 
   /// L'inizio dei titoli di coda.
   final Duration? credits;
@@ -46,7 +52,7 @@ SkipTimes? readSkipTimes(Object? json, Duration video) {
     return null;
   }
 
-  Iterable<({Duration start, Duration end})> segments(String kind) sync* {
+  Iterable<SkipSegment> segments(String kind) sync* {
     final list = json[kind];
     if (list is! List) return;
     for (final s in list) {
@@ -61,22 +67,25 @@ SkipTimes? readSkipTimes(Object? json, Duration video) {
     }
   }
 
-  final intro = segments('intro').where((s) {
-    final lasts = s.end - s.start;
-    return lasts >= const Duration(seconds: 5) &&
-        lasts <= const Duration(minutes: 4) &&
-        s.end <= video ~/ 2;
-  }).firstOrNull;
+  SkipSegment? opening(String kind, Duration longest) => segments(kind).where((s) {
+        final lasts = s.end - s.start;
+        return lasts >= const Duration(seconds: 5) && lasts <= longest && s.end <= video ~/ 2;
+      }).firstOrNull;
+
+  // Un riassunto da zero a zero vuol dire «qui non c'è». Dura mezzo minuto o due:
+  // quelli da cinque, che ci sono, si portano via anche una scena.
+  final recap = opening('recap', const Duration(minutes: 3));
+  final intro = opening('intro', const Duration(minutes: 4));
   final credits = segments('credits')
       .map((s) => s.start)
       .where((c) => c >= video * 0.8 && c <= video - const Duration(seconds: 3))
       .fold<Duration?>(null, (a, b) => a == null || b < a ? b : a);
-  return intro == null && credits == null
+  return recap == null && intro == null && credits == null
       ? null
-      : SkipTimes(intro: intro, credits: credits);
+      : SkipTimes(recap: recap, intro: intro, credits: credits);
 }
 
-/// Sigla e titoli di coda delle puntate, da TheIntroDB (theintrodb.org).
+/// Riassunto, sigla e titoli di coda delle puntate, da TheIntroDB (theintrodb.org).
 ///
 /// ⚠️ La domanda parte da questo dispositivo e **non** passa dal nostro server:
 /// le condizioni d'uso dell'archivio vietano gli intermediari (4.3), e di tenersi

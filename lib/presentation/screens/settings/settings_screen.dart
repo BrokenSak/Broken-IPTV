@@ -252,8 +252,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 'I consigli della Home usano i dati di The Movie Database. '
                 'Questo prodotto usa l\'API di TMDB ma non è approvato né '
                 'certificato da TMDB.\n\n'
-                'I tempi di «Salta sigla» e «Prossimo episodio» vengono da '
-                'TheIntroDB (theintrodb.org).',
+                'I tempi di «Salta riassunto», «Salta sigla» e «Prossimo '
+                'episodio» vengono da TheIntroDB (theintrodb.org).',
                 style: _kItemDesc,
               ),
             ),
