@@ -1,9 +1,9 @@
 {
-  "build": 62,
-  "version": "1.21.1",
-  "notes": "Quando salti avanti, o premi «Salta sigla», il video riparte da solo: prima con alcuni abbonamenti restava fermo finché non uscivi e rientravi. I pulsanti rispondono al primo tocco anche vicino al bordo.",
+  "build": 63,
+  "version": "1.21.2",
+  "notes": "Su telefono l'app non si chiude più all'improvviso mentre guardi un video. E quando salti avanti, o premi «Salta sigla», il video riparte da solo anche con gli abbonamenti che prima lo lasciavano fermo.",
   "apk": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.apk",
   "exe": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.exe",
-  "apkSha256": "b39658db74160bba46bf7cff19b099ddf7a1c6e8c1eb11756d1f1e864c357971",
-  "exeSha256": "36b981d00e16e5085a49639a1e4244ec284a6c5dd2589d86d7a1ccd2942969f4"
+  "apkSha256": "ecdbbc071dc59ef65383f4586d39cfc238c0c5181ad8049807c2feffbccc495c",
+  "exeSha256": "44b395383697059ce2e3bcb68591065ace7fad3f0a4df2c00507085aa7066170"
 }
