@@ -1,9 +1,9 @@
 {
-  "build": 60,
-  "version": "1.20.0",
-  "notes": "Nelle serie arriva «Salta sigla», e «Prossimo episodio» compare quando iniziano davvero i titoli di coda. I tempi vengono dall'archivio pubblico TheIntroDB, a cui l'app chiede quelli della puntata che guardi: dove mancano, «Salta sigla» non compare e «Prossimo episodio» arriva negli ultimi 45 secondi. Per le serie per adulti non si chiede niente.",
+  "build": 61,
+  "version": "1.21.0",
+  "notes": "Novità nelle serie: arriva «Salta riassunto», che salta le scene delle puntate precedenti. «Salta sigla» e «Prossimo episodio» compaiono in più puntate, perché ora i tempi arrivano da tre archivi invece di uno.",
   "apk": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.apk",
   "exe": "https://github.com/BrokenSak/Broken-IPTV/releases/latest/download/BrokenIPTV.exe",
-  "apkSha256": "b9a7089f76d2a7e80ea7c876070ba793179c349bd23fb2307250b22f1505ac8a",
-  "exeSha256": "23244491febfbbb3a7632b8c7acaba9086ac9880b3df602fd1306df64f93d281"
+  "apkSha256": "d5293140937b0285dac78d6afad5f1ee5135a5f853a135e1811f425c20ce09d0",
+  "exeSha256": "7fbc13d72921e7d8c4c5b564a67eb882f55ba8ac0a66c0de6f2b6ca332fd471b"
 }
