@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Bundle
 import android.util.Rational
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -31,6 +32,21 @@ class MainActivity : FlutterActivity() {
         // backgrounding. Never on TV (there PiP makes no sense).
         // Sta qui perché vale anche per la schermata rifatta.
         private var pipAllowed = false
+
+        // Dart lo dice una volta sola, alla schermata di prima. Senza, su quella
+        // nuova Indietro chiudeva l'app di colpo, anche dal lettore.
+        private var dartHandlesBack = false
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val back = dartHandlesBack
+        super.onCreate(savedInstanceState)
+        if (back) setFrameworkHandlesBack(true)
+    }
+
+    override fun setFrameworkHandlesBack(frameworkHandlesBack: Boolean) {
+        dartHandlesBack = frameworkHandlesBack
+        super.setFrameworkHandlesBack(frameworkHandlesBack)
     }
 
     override fun provideFlutterEngine(context: Context): FlutterEngine =
